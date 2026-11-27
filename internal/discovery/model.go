@@ -46,6 +46,10 @@ func (s Slot) IsStopped() bool { return s.Desired == "stopped" }
 // while the app containers are stopped.
 func (v Service) isStatic() bool { return len(v.wboURLs) > 0 || v.Name == "wbo" }
 
+// HasLogs reports whether the service is backed by a Docker container whose
+// logs can be read (e.g. watersheep/fisherman, excluding static WBO).
+func (v Service) HasLogs() bool { return !v.isStatic() }
+
 // markStopped relabels port-backed services that are not answering as
 // "stopped" (grey) instead of "down" (red) on an env stopped on purpose.
 // The WBO entry is left alone: it is still checked and must stay green.

@@ -51,6 +51,10 @@ type Server struct {
 	// powerMu guards power: the in-flight stop/start per env (see env_power.go).
 	powerMu sync.Mutex
 	power   map[string]*powerState
+
+	// Semaphores bound concurrent on-demand docker/ssh log processes.
+	logFetchSem  chan struct{}
+	logStreamSem chan struct{}
 }
 
 func NewServer(cfg *config.Config, disc *discovery.Discoverer, a *auth.Authenticator, st *store.Store, dep *deploy.Service) (*Server, error) {
@@ -73,8 +77,10 @@ func NewServer(cfg *config.Config, disc *discovery.Discoverer, a *auth.Authentic
 		return nil, err
 	}
 	return &Server{cfg: cfg, disc: disc, auth: a, st: st, deploy: dep, tmpl: tmpl,
-		apiKeys: auth.NewConfigKeys(cfg.API.Keys),
-		power:   map[string]*powerState{}}, nil
+		apiKeys:      auth.NewConfigKeys(cfg.API.Keys),
+		power:        map[string]*powerState{},
+		logFetchSem:  make(chan struct{}, 8),
+		logStreamSem: make(chan struct{}, 6)}, nil
 }
 
 func (s *Server) renderBookings(w http.ResponseWriter, data bookingsPage) {
@@ -116,6 +122,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/deployments/", s.auth.RequireUser(http.HandlerFunc(s.handleDeployDetail)))
 	mux.Handle("/deployments/stream/", s.auth.RequireUser(http.HandlerFunc(s.handleDeployStream)))
 	mux.Handle("/deploy/rollback", s.auth.RequireUser(http.HandlerFunc(s.handleDeployRollback)))
+	mux.Handle("/logs", s.auth.RequireUser(http.HandlerFunc(s.handleLogsPage)))
+	mux.Handle("/logs/stream", s.auth.RequireUser(http.HandlerFunc(s.handleLogsStream)))
+	mux.Handle("/logs/download", s.auth.RequireUser(http.HandlerFunc(s.handleLogsDownload)))
 
 	// Admin-only management.
 	mux.Handle("/admin/users", s.auth.RequireAdmin(http.HandlerFunc(s.handleAdminUsers)))

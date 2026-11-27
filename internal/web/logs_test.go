@@ -1,0 +1,290 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"parkee/staging-platform/internal/store"
+)
+
+func fakeLogBin(t *testing.T, output string) (bin, argsLog string) {
+	t.Helper()
+	dir := t.TempDir()
+	argsLog = filepath.Join(dir, "calls.log")
+	bin = filepath.Join(dir, "fakebin")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> " + argsLog + "\n" +
+		"cat <<'EOF'\n" + output + "\nEOF\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, argsLog
+}
+
+func readBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestLogs_AuthRequired(t *testing.T) {
+	ts, _ := newTestServer(t, "dev-04")
+	jar, _ := cookiejar.New(nil)
+	anon := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	for _, p := range []string{"/logs", "/logs?env=dev-04&service=watersheep", "/logs/stream?env=dev-04&service=watersheep", "/logs/download?env=dev-04&service=watersheep"} {
+		resp, err := anon.Get(ts.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loc := resp.Header.Get("Location")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "/login") {
+			t.Fatalf("%s: want 303 -> /login, got %d (%q)", p, resp.StatusCode, loc)
+		}
+	}
+}
+
+func TestLogs_StagingEngineeringAndAdminWithEscaping(t *testing.T) {
+	bin, argsLog := fakeLogBin(t, "2026-11-27 INFO ready\n<script>alert(1)</script>")
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+		svc    string
+		want   string
+	}{
+		{"eng-watersheep", eng, "watersheep", "logs --tail 200 watersheep-dev-04"},
+		{"admin-fisherman", admin, "fisherman", "logs --tail 200 fisherman-dev-04"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := tc.client.Get(ts.URL + "/logs?env=dev-04&service=" + tc.svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := readBody(t, resp)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status=%d", resp.StatusCode)
+			}
+			if !strings.Contains(body, "2026-11-27 INFO ready") {
+				t.Fatalf("missing log output in body")
+			}
+			if strings.Contains(body, "<script>alert(1)</script>") {
+				t.Fatal("raw <script> tag must be HTML-escaped")
+			}
+			if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+				t.Fatal("expected escaped script tag in log output")
+			}
+			raw, _ := os.ReadFile(argsLog)
+			if !strings.Contains(string(raw), tc.want) {
+				t.Fatalf("expected docker args %q, got %q", tc.want, string(raw))
+			}
+		})
+	}
+}
+
+func TestLogs_AutomationSSH(t *testing.T) {
+	dir := t.TempDir()
+	sshArgsLog := filepath.Join(dir, "ssh_calls.log")
+	sshBin := filepath.Join(dir, "ssh")
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$@\" > " + sshArgsLog + "\n" +
+		"echo 'automation watersheep ok'\n"
+	if err := os.WriteFile(sshBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.sshBin = sshBin })
+	if err := st.ApplyEnvChanges([]store.EnvChange{{Name: "0vt", Server: store.ServerAutomation, Kind: "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=0vt&service=watersheep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "automation watersheep ok") {
+		t.Fatalf("unexpected automation logs response (%d): %s", resp.StatusCode, body)
+	}
+	raw, _ := os.ReadFile(sshArgsLog)
+	if !strings.Contains(string(raw), "docker 'logs' '--tail' '200' 'watersheep-automation-0vt'") {
+		t.Fatalf("unexpected ssh command: %s", string(raw))
+	}
+}
+
+func TestLogs_RejectsInvalidAndHiddenTargets(t *testing.T) {
+	bin, _ := fakeLogBin(t, "should not run")
+	srv, ts, st := newTestServerFull(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04", "dev-hidden", "dev-cfg-hidden", "dev-missing")
+	if err := st.SetSlotHidden("dev-hidden", true); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.HiddenSlots = []string{"dev-cfg-hidden"}
+	if err := st.ApplyEnvChanges([]store.EnvChange{{Name: "dev-missing", Server: store.ServerStaging, Kind: "missing"}}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	badQueries := []string{
+		"env=dev-04&service=wbo",
+		"env=dev-04&service=postgres",
+		"env=no-such-env&service=watersheep",
+		"env=dev-missing&service=watersheep",
+		"env=dev-hidden&service=watersheep",
+		"env=dev-cfg-hidden&service=watersheep",
+	}
+	for _, q := range badQueries {
+		resp, err := eng.Get(ts.URL + "/logs?" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readBody(t, resp)
+		if strings.Contains(body, "should not run") {
+			t.Fatalf("%s: fake docker should not have been called", q)
+		}
+		if !strings.Contains(body, "banner error") {
+			t.Fatalf("%s: expected error banner on /logs", q)
+		}
+
+		dl, err := eng.Get(ts.URL + "/logs/download?" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dl.Body.Close()
+		if dl.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: /logs/download want 400, got %d", q, dl.StatusCode)
+		}
+
+		stResp, err := eng.Get(ts.URL + "/logs/stream?" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stResp.Body.Close()
+		if stResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: /logs/stream want 400, got %d", q, stResp.StatusCode)
+		}
+	}
+}
+
+func TestLogs_Download(t *testing.T) {
+	bin, _ := fakeLogBin(t, "download-line-1\ndownload-line-2")
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs/download?env=dev-04&service=watersheep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("Content-Type=%q", ct)
+	}
+	wantDisp := `attachment; filename="dev-04-watersheep.log"`
+	if cd := resp.Header.Get("Content-Disposition"); cd != wantDisp {
+		t.Fatalf("Content-Disposition=%q, want %q", cd, wantDisp)
+	}
+	if !strings.Contains(body, "download-line-1") {
+		t.Fatalf("unexpected download body: %q", body)
+	}
+}
+
+func TestLogs_StreamAndLimit(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "docker")
+	script := "#!/bin/sh\necho 'stream-one'\necho 'stream-two'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, ts, st := newTestServerFull(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/logs/stream?env=dev-04&service=watersheep", nil)
+	resp, err := eng.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status=%d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("Content-Type=%q", ct)
+	}
+
+	var events []string
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		events = append(events, sc.Text())
+	}
+	joined := strings.Join(events, "\n")
+	if !strings.Contains(joined, "event: ready") || !strings.Contains(joined, "data: stream-one") || !strings.Contains(joined, "data: stream-two") {
+		t.Fatalf("missing expected SSE events in:\n%s", joined)
+	}
+
+	// Fill stream semaphore and verify 429 is returned.
+	for i := 0; i < cap(srv.logStreamSem); i++ {
+		srv.logStreamSem <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for len(srv.logStreamSem) > 0 {
+			<-srv.logStreamSem
+		}
+	})
+	resp429, err := eng.Get(ts.URL + "/logs/stream?env=dev-04&service=watersheep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp429.Body.Close()
+	if resp429.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("when semaphore full: want 429, got %d", resp429.StatusCode)
+	}
+}
+
+func TestDashboard_ShowsLogsLinksForContainersOnly(t *testing.T) {
+	ts, st := newTestServer(t, "dev-04")
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dashboard status=%d", resp.StatusCode)
+	}
+	if !strings.Contains(body, `/logs?env=dev-04&amp;service=watersheep`) {
+		t.Fatal("dashboard missing watersheep logs link")
+	}
+	if !strings.Contains(body, `/logs?env=dev-04&amp;service=fisherman`) {
+		t.Fatal("dashboard missing fisherman logs link")
+	}
+	if strings.Contains(body, `service=wbo`) {
+		t.Fatal("dashboard must not render logs link for static wbo service")
+	}
+}

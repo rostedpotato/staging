@@ -139,6 +139,7 @@
   {{if .CommitTime}}<div class="row"><span class="k">Committed</span><span class="v">{{.CommitTime}}</span></div>{{end}}
 
   <div class="services">
+    {{$env := .Name}}
     {{range .Services}}
       <div class="svc svc-{{.State}}">
         <span class="dot {{if .Found}}{{.State}}{{else}}missing{{end}}"></span>
@@ -147,6 +148,7 @@
           {{if .Found}}{{.Status}}{{if .HostPort}} · :{{.HostPort}}{{end}}{{else}}not found{{end}}
           {{if .RunningVersion}} · running <code>{{.RunningVersion}}</code>{{end}}
         </span>
+        {{if .HasLogs}}<a class="svc-log" href="/logs?env={{$env}}&amp;service={{.Name}}" title="View {{.Name}} logs">logs</a>{{end}}
       </div>
     {{end}}
   </div>
