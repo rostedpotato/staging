@@ -222,8 +222,6 @@ td.actions form { margin: 0; }
 .svc-log { margin-left: auto; font-size: 11px; color: #8ab4ff; text-decoration: none; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: #0c0e13; flex: none; }
 .svc-log:hover { border-color: #3a4152; text-decoration: underline; }
 .banner.warn { background: #3a3320; color: #ffd479; }
-.log-check { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-.log-check input { width: 16px; height: 16px; margin: 7px 0; }
 .log-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .log-tabs { display: flex; gap: 6px; }
 .log-tab { padding: 5px 12px; border-radius: 7px; border: 1px solid var(--line); background: #0c0e13; color: var(--muted); text-decoration: none; font-size: 13px; }

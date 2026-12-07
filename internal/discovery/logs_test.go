@@ -57,9 +57,8 @@ func TestFetchLogs_StagingArgsAndStreams(t *testing.T) {
 
 	d := New(config.Discovery{DockerBin: bin, Services: []string{"watersheep", "fisherman"}})
 	out, trunc, err := d.FetchLogs(context.Background(), store.ServerStaging, "dev-04", "watersheep", config.Automation{}, LogOptions{
-		Tail:       0,
-		Since:      "15m",
-		Timestamps: true,
+		Tail:  0,
+		Since: "15m",
 	})
 	if err != nil {
 		t.Fatalf("FetchLogs: %v", err)
@@ -72,7 +71,7 @@ func TestFetchLogs_StagingArgsAndStreams(t *testing.T) {
 	}
 	rawArgs, _ := os.ReadFile(argsFile)
 	gotArgs := strings.TrimSpace(string(rawArgs))
-	wantArgs := "logs --tail 200 --since 15m --timestamps watersheep-dev-04"
+	wantArgs := "logs --tail 200 --since 15m watersheep-dev-04"
 	if gotArgs != wantArgs {
 		t.Fatalf("args: got %q, want %q", gotArgs, wantArgs)
 	}

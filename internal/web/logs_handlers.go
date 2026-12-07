@@ -29,7 +29,6 @@ type logsPage struct {
 	TailOptions     []int
 	Since           string
 	SinceOptions    []string
-	Timestamps      bool
 	Log             string
 	Truncated       bool
 	FetchedAt       string
@@ -78,9 +77,6 @@ func parseLogOptions(r *http.Request, defaultTail, maxTail int) (discovery.LogOp
 		return opts, fmt.Errorf("invalid since %q", since)
 	}
 	opts.Since = since
-
-	ts := strings.TrimSpace(r.URL.Query().Get("timestamps"))
-	opts.Timestamps = ts == "1" || ts == "true" || ts == "on"
 	return opts, nil
 }
 
@@ -91,9 +87,6 @@ func buildLogsQuery(env, service string, opts discovery.LogOptions) string {
 	q.Set("tail", strconv.Itoa(opts.Tail))
 	if opts.Since != "" {
 		q.Set("since", opts.Since)
-	}
-	if opts.Timestamps {
-		q.Set("timestamps", "1")
 	}
 	return q.Encode()
 }
@@ -125,7 +118,6 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		TailOptions:     []int{100, 200, 500, 1000},
 		Since:           opts.Since,
 		SinceOptions:    discovery.AllowedLogSince,
-		Timestamps:      opts.Timestamps,
 	}
 
 	if selectedEnv != "" {

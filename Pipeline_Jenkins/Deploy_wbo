@@ -1,0 +1,164 @@
+def developmentPath = [
+    'ho': '/data/app/agent-ho/parkee-agent-backoffice',
+    '06r': '/data/app/agent-06r/parkee-agent-backoffice',
+    '0eu': '/opt/app/agent/parkee-agent-backoffice',
+    'development-04': '/data/app/agent-development-04/parkee-agent-backoffice',
+    'development-08': '/data/app/agent-development-08/parkee-agent-backoffice',
+    'development-09': '/data/app/agent-development-09/parkee-agent-backoffice',
+    'development-10': '/data/app/agent-development-10/parkee-agent-backoffice',
+]
+
+pipeline {
+    agent {
+        label 'agent-staging'
+    }
+    parameters {
+        string(name: 'BRANCH')
+        choice(
+            name: 'ENV',
+            choices: ['ho', '06r', '0eu', 'development-04', 'development-08', 'development-09', 'development-10'],
+        )
+    }
+
+    tools {
+        nodejs '24.9.0'
+    }
+
+    options {
+        withBuildUser()
+    }
+
+    environment {
+        TELEGRAM_BOT_TOKEN = credentials('agent-telegram-bot-token')
+        TELEGRAM_CHAT_ID = credentials('agent-telegram-chat-id')
+        GITHUB_PKG_AUTH_USERNAME = credentials('agent-github-pkg-username')
+        GITHUB_PKG_AUTH_TOKEN = credentials('agent-github-pkg-token')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    def gitRef = params.TAG?.trim() ? "refs/tags/${params.TAG}" : params.BRANCH
+
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: gitRef]],
+                        userRemoteConfigs: [[
+                            credentialsId: 'git_fiqri',
+                            url: 'https://github.com/parkeeapp/parkee-agent-backoffice.git'
+                        ]]
+                    ])
+
+                    env.GIT_REF = params.TAG?.trim() ? params.TAG : params.BRANCH
+                    env.HASH_COMMIT = sh(script: 'git rev-parse --short=9 HEAD', returnStdout: true).trim()
+                    env.GIT_REF_URL = "https://github.com/parkeeapp/parkee-agent-backoffice/tree/${env.GIT_REF}"
+                    env.BRANCH_URL = "https://github.com/parkeeapp/parkee-agent-backoffice/tree/${params.BRANCH ?: 'N/A'}"
+                }
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                script {
+                    sh "cp /home/parkee/scripts/wbo/staging/env.${params.ENV} ${env.WORKSPACE}/.env"
+                }
+            }
+        }
+
+        stage('Install dependencies') {
+            steps {
+                script {
+                    sh 'corepack enable && yarn install'
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                script {
+                    sh 'yarn build'
+                }
+            }
+        }
+
+        stage('Deploy to Staging') {
+            steps {
+                script {
+                    lock(resource: params.ENV) {
+                        def targetDir = developmentPath[params.ENV]
+
+                        if (params.ENV == '0eu') {
+                                 sh """
+                                 ssh -o StrictHostKeyChecking=no server-0eu 'rm -rf ${targetDir}/dist'
+                                 rsync -avz dist server-0eu:${targetDir}/
+                                 """
+                            } else {
+                                 sh """
+                                 ssh -o StrictHostKeyChecking=no ho-cloud 'rm -rf ${targetDir}/dist'
+                                 rsync -avz dist ho-cloud:${targetDir}/
+                                 """
+                            }
+
+                        
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            script {
+                def message = """
+✅ *DEPLOY SUCCESS* ✅
+
+🏗️ *Project:* Parkee Agent Backoffice
+👤 *Started by:* ${env.BUILD_USER ?: 'N/A'}
+🌿 *Branch:* ${params.BRANCH ?: 'N/A'}
+🔗 *Branch URL*: ${env.BRANCH_URL}
+🔑 *Hash Commit:* ${env.HASH_COMMIT ?: 'N/A'}
+⏰ *Duration:* ${currentBuild.durationString}
+🔗 *Build URL:* ${env.BUILD_URL}
+🌍 *Environment:* agent-${params.ENV}
+
+Build completed successfully! 🎉
+                """.trim()
+
+                sh """
+                curl -s -X POST "https://api.telegram.org/bot\${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                     -d chat_id="\${TELEGRAM_CHAT_ID}" \
+                     -d text="${message}" \
+                     -d parse_mode="Markdown"
+                """
+            }
+        }
+
+        failure {
+            script {
+                def message = """
+❌ *DEPLOY FAILED* ❌
+
+🏗️ *Project:* Parkee Agent Backoffice
+👤 *Started by:* ${env.BUILD_USER ?: 'N/A'}
+🌿 *Branch:* ${params.BRANCH ?: 'N/A'}
+🔗 *Branch URL*: ${env.BRANCH_URL}
+🔑 *Hash Commit:* ${env.HASH_COMMIT ?: 'N/A'}
+⏰ *Duration:* ${currentBuild.durationString}
+🔗 *Build URL:* ${env.BUILD_URL}
+🌍 *Environment:* agent-${params.ENV}
+📋 *Failed Stage:* ${env.STAGE_NAME ?: 'currentBuild.currentResult'}
+
+Please check the build logs for details. 🔍
+                """.trim()
+
+                sh """
+                curl -s -X POST "https://api.telegram.org/bot\${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                     -d chat_id="\${TELEGRAM_CHAT_ID}" \
+                     -d text="${message}" \
+                     -d parse_mode="Markdown"
+                """
+            }
+        }
+    }
+}

@@ -52,11 +52,6 @@
         </select>
       </label>
 
-      <label class="log-check">
-        <span>Timestamps</span>
-        <input type="checkbox" name="timestamps" value="1" {{if .Timestamps}}checked{{end}}>
-      </label>
-
       <button type="submit" class="btn small">Load logs</button>
     </form>
   </section>
@@ -67,7 +62,7 @@
       <div class="log-tabs">
         {{range .Services}}
         <a class="log-tab{{if eq . $.SelectedService}} active{{end}}"
-           href="/logs?env={{$.SelectedEnv}}&amp;service={{.}}&amp;tail={{$.Tail}}{{if $.Since}}&amp;since={{$.Since}}{{end}}{{if $.Timestamps}}&amp;timestamps=1{{end}}">{{.}}</a>
+           href="/logs?env={{$.SelectedEnv}}&amp;service={{.}}&amp;tail={{$.Tail}}{{if $.Since}}&amp;since={{$.Since}}{{end}}">{{.}}</a>
         {{end}}
       </div>
       <div class="log-meta">

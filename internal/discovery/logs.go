@@ -36,10 +36,9 @@ var AllowedLogSince = []string{"5m", "15m", "1h", "6h", "24h"}
 
 // LogOptions controls how `docker logs` is invoked on demand.
 type LogOptions struct {
-	Tail       int    // 1..MaxLogTail, defaults to DefaultLogTail
-	Since      string // "" or one of AllowedLogSince
-	Timestamps bool
-	Follow     bool
+	Tail   int    // 1..MaxLogTail, defaults to DefaultLogTail
+	Since  string // "" or one of AllowedLogSince
+	Follow bool
 }
 
 // ValidLogSince reports whether s is empty or one of the allowed --since presets.
@@ -116,9 +115,6 @@ func (d *Discoverer) buildLogCmd(ctx context.Context, server, env, service strin
 	args := []string{"logs", "--tail", strconv.Itoa(tail)}
 	if opts.Since != "" {
 		args = append(args, "--since", opts.Since)
-	}
-	if opts.Timestamps {
-		args = append(args, "--timestamps")
 	}
 	if opts.Follow {
 		args = append(args, "--follow")
