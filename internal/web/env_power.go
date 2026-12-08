@@ -83,7 +83,10 @@ func (s *Server) handleAdminEnvs(w http.ResponseWriter, r *http.Request) {
 	envs, _ := s.st.ListEnvironments("")
 	var rows []envRow
 	for _, e := range envs {
-		if e.Status != store.EnvActive {
+		// Production-like envs are plain systemd services (no docker compose
+		// on this host), so stop/start never applies to them; see
+		// discovery.StatusProduction.
+		if e.Status != store.EnvActive || e.Server == store.ServerProduction {
 			continue
 		}
 		sl := live[e.Name]

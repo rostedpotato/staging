@@ -39,6 +39,7 @@ type bookingsPage struct {
 	IsAdmin         bool
 	StagingSlots    []string
 	AutomationSlots []string
+	ProductionSlots []string
 	Active          []store.Reservation
 	Mine            []store.Reservation
 	MaxDays         int
@@ -71,9 +72,10 @@ type collabView struct {
 	CanRequest bool
 }
 
-// slotNames lists every bookable env: staging first, then automation.
+// slotNames lists every bookable env: staging first, then automation, then production.
 func (s *Server) slotNames() []string {
-	return append(s.envNames(store.ServerStaging), s.envNames(store.ServerAutomation)...)
+	names := append(s.envNames(store.ServerStaging), s.envNames(store.ServerAutomation)...)
+	return append(names, s.envNames(store.ServerProduction)...)
 }
 
 func (s *Server) handleBookings(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +99,7 @@ func (s *Server) handleBookings(w http.ResponseWriter, r *http.Request) {
 		IsAdmin:         u.IsAdmin(),
 		StagingSlots:    s.envNames(store.ServerStaging),
 		AutomationSlots: s.envNames(store.ServerAutomation),
+		ProductionSlots: s.envNames(store.ServerProduction),
 		Active:          active,
 		Mine:            mine,
 		MaxDays:         maxBookingDays,

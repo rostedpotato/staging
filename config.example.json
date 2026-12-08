@@ -82,5 +82,18 @@
       "keyPath": "/app/secrets/automation_key"
     },
     "containerInfix": "automation-"
+  },
+  "production": {
+    "host": "server-0eu",
+    "slots": [
+      {
+        "name": "0eu",
+        "probeURLs": {
+          "watersheep": "",
+          "fisherman": ""
+        },
+        "wboUrl": ""
+      }
+    ]
   }
 }

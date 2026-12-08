@@ -30,6 +30,9 @@
           {{if .AutomationSlots}}<optgroup label="Staging Automation">
             {{range .AutomationSlots}}<option value="{{.}}">{{.}}</option>{{end}}
           </optgroup>{{end}}
+          {{if .ProductionSlots}}<optgroup label="Production-like">
+            {{range .ProductionSlots}}<option value="{{.}}">{{.}}</option>{{end}}
+          </optgroup>{{end}}
         </select>
       </label>
       <label><span>Name <span class="required-mark">*</span></span> <input type="text" name="name" maxlength="120" required></label>

@@ -18,6 +18,16 @@ type Service struct {
 
 	// wboURLs are the details.json URLs tried (in order) for the WBO service.
 	wboURLs []string
+	// ProbeURL is a full URL health-check used by services that aren't backed
+	// by a Docker container at all (see config.Production). It is expected to
+	// look like a Spring Boot /actuator/info endpoint: HTTP 2xx means up, and
+	// an optional {"build":{"version":...}} body is read for the version (see
+	// probeActuatorURL). It may point at any host/port/path, e.g. behind a
+	// reverse proxy on a different server.
+	ProbeURL string
+	// noLogs marks a service with no Docker container to read logs from, so
+	// the "logs" link must never be shown even though it isn't WBO.
+	noLogs bool
 }
 
 // Slot is one parallel staging environment (agent-<name>).
@@ -47,8 +57,9 @@ func (s Slot) IsStopped() bool { return s.Desired == "stopped" }
 func (v Service) isStatic() bool { return len(v.wboURLs) > 0 || v.Name == "wbo" }
 
 // HasLogs reports whether the service is backed by a Docker container whose
-// logs can be read (e.g. watersheep/fisherman, excluding static WBO).
-func (v Service) HasLogs() bool { return !v.isStatic() }
+// logs can be read (e.g. watersheep/fisherman, excluding static WBO and any
+// service explicitly marked noLogs, such as a production-like systemd env).
+func (v Service) HasLogs() bool { return !v.isStatic() && !v.noLogs }
 
 // markStopped relabels port-backed services that are not answering as
 // "stopped" (grey) instead of "down" (red) on an env stopped on purpose.

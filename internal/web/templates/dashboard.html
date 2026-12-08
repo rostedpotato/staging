@@ -41,6 +41,17 @@
   </div>
   {{end}}
 
+  {{if .ProductionEnabled}}
+  <h2 class="section-title">Production-like</h2>
+  <div class="meta">
+    <span>Scanned: {{.ProductionScannedAt}}</span>
+    <span>Slots: {{len .ProductionSlots}}</span>
+  </div>
+  <div class="grid">
+  {{range .ProductionSlots}}{{template "slotcard" .}}{{end}}
+  </div>
+  {{end}}
+
   <section class="panel bookinghistory">
     <h2>Booking calendar (7 days back &ndash; 7 days forward)</h2>
     <p class="hint">One row per env, one column per day. Hover a bar for the details. Greyed bars are over, yellow outlines are yours.
