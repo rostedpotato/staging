@@ -54,6 +54,13 @@ func (s *Server) resolveLogTarget(envName, serviceName string) (*store.Environme
 	if s.cfg.Hidden(env.Name) || dbHidden[env.Name] {
 		return nil, "", fmt.Errorf("unknown or hidden env %q", envName)
 	}
+	// Production-like envs (see config.Production) run plain systemd
+	// services, not Docker: there is no container to read logs from. Reject
+	// here with a clear message instead of letting it fall through to
+	// ContainerName's generic "unknown server" error.
+	if env.Server == store.ServerProduction {
+		return nil, "", fmt.Errorf("logs are not available for production-like env %q (no Docker container on that host)", envName)
+	}
 	if !s.disc.ValidLogService(serviceName) {
 		return nil, "", fmt.Errorf("logs are not available for service %q", serviceName)
 	}
