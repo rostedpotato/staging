@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"parkee/staging-platform/internal/config"
 	"parkee/staging-platform/internal/store"
@@ -363,5 +365,39 @@ func TestSlotWithUncheckableWBOIsNotDown(t *testing.T) {
 	// Nothing checkable at all.
 	if got := (Slot{Services: []Service{wbo}}).Overall(); got != "unknown" {
 		t.Fatalf("nothing checkable: want unknown, got %q", got)
+	}
+}
+
+func TestProbeServices_RetriesOnceOnTimeout(t *testing.T) {
+	origTimeout := probeClient.Timeout
+	probeClient.Timeout = 60 * time.Millisecond
+	t.Cleanup(func() { probeClient.Timeout = origTimeout })
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			time.Sleep(150 * time.Millisecond) // force first attempt to time out
+		}
+		w.Write([]byte(`{"build":{"version":"v3.0.12-ok"}}`))
+	}))
+	defer srv.Close()
+
+	d := New(config.Discovery{Services: []string{"watersheep"}})
+	slots := d.StatusProduction(context.Background(), config.Production{
+		Slots: []config.ProductionSlot{{
+			Name:      "0eu",
+			ProbeURLs: map[string]string{"watersheep": srv.URL + "/actuator/info"},
+		}},
+	}, []store.Environment{{Name: "0eu", Server: store.ServerProduction, Status: store.EnvActive}})
+
+	if len(slots) != 1 || slots[0].Overall() != "healthy" {
+		t.Fatalf("expected 0eu healthy after timeout retry, got %+v", slots)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 2 attempts (1 timeout + 1 retry), got %d", got)
+	}
+	ws := slots[0].Services[0]
+	if ws.RunningVersion != "v3.0.12-ok" {
+		t.Fatalf("expected version v3.0.12-ok, got %+v", ws)
 	}
 }

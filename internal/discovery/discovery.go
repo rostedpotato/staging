@@ -83,20 +83,28 @@ func probeServices(ctx context.Context, host string, slots []Slot) {
 			wg.Add(1)
 			go func(svc *Service) {
 				defer wg.Done()
-				var res probeResult
-				switch {
-				case len(svc.wboURLs) > 0:
-					// One URL only: a domain that doesn't answer costs a full
-					// probe timeout, so trying several would multiply it.
-					res = probeDetails(ctx, svc.wboURLs[0])
-				case svc.ProbeURL != "":
-					// production.slots[].probeURLs point at a Spring Boot
-					// /actuator/info-shaped endpoint (same body as the
-					// normal docker-based check), unlike wboURLs which parse
-					// a WBO details.json.
-					res = probeActuatorURL(ctx, svc.ProbeURL)
-				default:
-					res = probeActuator(ctx, host, svc.HostPort)
+				probeOnce := func() probeResult {
+					switch {
+					case len(svc.wboURLs) > 0:
+						// One URL only: a domain that doesn't answer costs a full
+						// probe timeout, so trying several would multiply it.
+						return probeDetails(ctx, svc.wboURLs[0])
+					case svc.ProbeURL != "":
+						// production.slots[].probeURLs point at a Spring Boot
+						// /actuator/info-shaped endpoint (same body as the
+						// normal docker-based check), unlike wboURLs which parse
+						// a WBO details.json.
+						return probeActuatorURL(ctx, svc.ProbeURL)
+					default:
+						return probeActuator(ctx, host, svc.HostPort)
+					}
+				}
+				res := probeOnce()
+				// Retry once on timeout (e.g. cold ZeroTier peer link or JVM GC
+				// pause on first hit); immediate failures like connection refused
+				// are not retried.
+				if !res.Up && res.Status == "no response: timeout" && ctx.Err() == nil {
+					res = probeOnce()
 				}
 				svc.Status = res.Status
 				if res.Up {

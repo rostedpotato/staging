@@ -15,9 +15,10 @@ import (
 	"time"
 )
 
-// probeTimeout bounds one /actuator/info request. The staging host runs hot
-// (load ~10), and a JVM service answering in 1-2s is still alive.
-const probeTimeout = 3 * time.Second
+// probeTimeout bounds one /actuator/info (or details.json) request.
+// Staging runs hot and production-like envs are reached over ZeroTier, where
+// cold connections have been observed taking ~4s before answering.
+const probeTimeout = 6 * time.Second
 
 var probeClient = &http.Client{Timeout: probeTimeout}
 

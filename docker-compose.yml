@@ -50,6 +50,12 @@ services:
       - "pos-staging-08.pos-parkee.local:10.20.1.12"
       - "pos-staging-09.pos-parkee.local:10.20.1.12"
       - "pos-staging-10.pos-parkee.local:10.20.1.12"
+      # production.slots[].probeURLs for "0eu" (server-0eu) use the raw
+      # ZeroTier IP 10.20.3.135 directly, not a .local domain name, so no
+      # extra_hosts entry is needed for them: a plain IP needs no DNS
+      # resolution, just a route from the container's network to that IP,
+      # which docker's default bridge + the host's IP forwarding already
+      # provide (same path the host itself uses to reach it over ZeroTier).
     volumes:
       # Config (create config.json from config.example.json).
       - ./config.json:/app/config.json:ro
