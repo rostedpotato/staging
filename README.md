@@ -190,6 +190,7 @@ Two separate jobs:
 ## Endpoints
 
 - `GET /` — HTML dashboard
+- `GET /logs` — on-demand container log viewer (`watersheep` / `fisherman`), plus `/logs/stream` (SSE live tail) and `/logs/download`
 - `GET /api/slots` — JSON of the same data (login session)
 - `GET /healthz` — liveness
 - `GET /api/v1/...` — machine-facing JSON API (API key), see below
@@ -345,4 +346,9 @@ app only appends; copying the file while stopped is a safe backup.
 ### Logs
 The platform logs to stdout (`docker compose logs staging-platform`). Business
 history lives in the DB and is visible under `/deployments` and `/audit`.
+Service container logs (`watersheep` and `fisherman`) are available on `/logs`
+(and via the `logs` links on dashboard cards) directly via on-demand
+`docker logs` (local socket for staging, SSH for automation) with **no log
+storage** in the DB or on disk, bounded output (`2 MiB` snapshot limit, 10 min
+max live SSE stream, and concurrency caps).
 # parkee-agent-staging-deployment

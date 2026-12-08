@@ -11,6 +11,9 @@ import (
 const (
 	ServerStaging    = "staging"
 	ServerAutomation = "automation"
+	// ServerProduction is a manually-configured, production-like env (plain
+	// systemd services via Jenkins, not Docker). See config.Production.
+	ServerProduction = "production"
 
 	EnvActive  = "active"
 	EnvMissing = "missing"

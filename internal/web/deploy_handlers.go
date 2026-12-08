@@ -20,6 +20,7 @@ type deployPage struct {
 	Enabled         bool
 	Slots           []string
 	AutomationSlots []string
+	ProductionSlots []string
 	Services        []config.DeployService
 	Recent          []store.Deployment
 	Error           string
@@ -35,6 +36,7 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		Enabled:         s.cfg.Deploy.Enabled,
 		Slots:           s.envNames(store.ServerStaging),
 		AutomationSlots: s.envNames(store.ServerAutomation),
+		ProductionSlots: s.envNames(store.ServerProduction),
 		Services:        s.cfg.Deploy.Services,
 		Recent:          recent,
 		Notice:          r.URL.Query().Get("notice"),

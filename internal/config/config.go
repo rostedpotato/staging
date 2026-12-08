@@ -103,6 +103,42 @@ type Automation struct {
 	Slots []AutomationSlot `json:"slots"`
 }
 
+// Production describes a dedicated env that closely mirrors production
+// infrastructure: plain systemd services restarted by Jenkins
+// (`systemctl restart watersheep`/`fisherman`), not Docker. The platform
+// itself never SSHes to this host and never discovers it automatically -
+// there is no docker ps, no stop/start, and no container log viewer for it.
+// Its slots are synced (always upserted, not just on first start) from this
+// config on every boot, so adding one is just editing config.json + restart.
+type Production struct {
+	// Host is informational only (shown in the UI), e.g. "server-0eu".
+	Host string `json:"host"`
+	// Slots lists the envs on this host.
+	Slots []ProductionSlot `json:"slots"`
+}
+
+// ProductionSlot is one env on the production-like host.
+type ProductionSlot struct {
+	Name string `json:"name"` // e.g. "0eu"
+	// ProbeURLs maps a service name (as in discovery.services) to the full URL
+	// curled for its health check. Must answer like a Spring Boot
+	// /actuator/info endpoint: HTTP 2xx = up, optional JSON body
+	// {"build":{"version":"..."}} for the version shown on the dashboard
+	// (e.g. "http://10.20.x.x:8080/actuator/info", or a reverse-proxied path
+	// such as "https://internal-0eu.example.com/watersheep/actuator/info").
+	// Leave empty until the real URL is known: the service then shows
+	// "no probe URL configured" instead of being probed.
+	ProbeURLs map[string]string `json:"probeURLs"`
+	// WBOURL is the full details.json URL for this slot's web backoffice,
+	// e.g. "https://0et.pos-parkee.local/details.json". Unlike Automation's
+	// WBOURL this is not a "{env}" template: each production slot may live on
+	// a completely different domain, so the full URL is given directly. Only
+	// the top-level "version" field is read (other fields such as
+	// location_name are ignored); empty means WBO is not checked for this
+	// slot yet.
+	WBOURL string `json:"wboUrl"`
+}
+
 // APIKey is a static key for the machine-facing /api/v1 endpoints. Only the
 // SHA-256 of the key is stored, so a leaked config.json does not reveal it.
 type APIKey struct {
@@ -123,6 +159,7 @@ type Config struct {
 	DBPath      string     `json:"dbPath"`
 	Discovery   Discovery  `json:"discovery"`
 	Automation  Automation `json:"automation"`
+	Production  Production `json:"production"`
 	Auth        Auth       `json:"auth"`
 	Deploy      Deploy     `json:"deploy"`
 	API         API        `json:"api"`

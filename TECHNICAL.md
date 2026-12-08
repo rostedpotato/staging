@@ -48,6 +48,7 @@ internal/
     render.go                  render halaman login/reset-password
   discovery/                   scan read-only ke host staging
     discovery.go                Scan(): orkestrasi utama, gabungkan semua sumber
+    logs.go                     baca/stream `docker logs` on-demand (tanpa simpan ke DB/disk)
     probe.go                    curl GET /actuator/info per service (up/down + versi); port dari .env slot
     gitinfo.go                  exec `git` per slot repo (branch/commit/waktu)
     nginx.go                    parse nginx sites-enabled -> domain per slot
@@ -58,6 +59,7 @@ internal/
     web.go                     Server struct, routing, cache scan background, dashboard handler
     bookings.go                handler booking + co-owner (request/decide/leave/revoke), collabViewsFor
     deploy_handlers.go         handler deploy + SSE log stream
+    logs_handlers.go           handler /logs, /logs/stream (SSE), /logs/download (tanpa storage)
     admin_handlers.go          handler admin (users/slots)
     api_v1.go                  REST API /api/v1 (JSON, API key): tabel apiEndpoints(), DTO, handler
     apidocs.go                 /api/docs + /api/openapi.yaml (go:embed)
@@ -170,6 +172,13 @@ sama dan keduanya butuh akses deploy ke env yang sama.
 
 ### 3.4 Discovery (dashboard)
 Lihat §4 untuk detail lengkap alur scan + caching.
+
+### 3.5 Service Logs (`/logs`)
+- Menampilkan log container (`watersheep` dan `fisherman`, tidak termasuk static `wbo`) untuk setiap env aktif (staging maupun automation) yang tidak di-hide.
+- **Zero storage**: log **tidak pernah** disimpan ke SQLite, file, maupun cache memori server. Setiap permintaan langsung memanggil `docker logs` on-demand (`internal/discovery/logs.go`: lokal lewat `/var/run/docker.sock` untuk staging, lewat SSH `docker logs` untuk automation).
+- **Batasan resource** agar tetap aman pada `mem_limit: 192m` / `cpus: 1.0`:
+  - Fetch/download dibatasi 1x baca maksimal `2 MiB` (`maxLogBytes`) dengan timeout 30 detik dan semaphore konkuren (`logFetchSem` = 8).
+  - Live stream (`/logs/stream`, SSE) dibatasi tail awal maksimal `500` baris (`MaxLogStreamTail`), buffer per baris `64 KiB` (`maxLogLineBytes`), durasi maksimal 10 menit (`logStreamMaxDuration`), dan maksimal 6 stream bersamaan (`logStreamSem` = 6; di atas batas mengembalikan HTTP 429). Di browser, buffer tampilan dibatasi 2000 baris terakhir.
 
 ## 4. Discovery & caching — bagian paling sering berubah
 

@@ -44,6 +44,10 @@ type Server struct {
 	statusAt         time.Time
 	stagingStatus    []discovery.Slot
 	automationStatus []discovery.Slot
+	// productionStatus covers the production-like env(s) (config.Production):
+	// a separate cache so a slow/misconfigured probe URL there never taints
+	// or blocks the staging/automation dashboards.
+	productionStatus []discovery.Slot
 
 	// discoverMu makes sure only one admin-triggered discovery runs at a time.
 	discoverMu sync.Mutex
@@ -51,6 +55,10 @@ type Server struct {
 	// powerMu guards power: the in-flight stop/start per env (see env_power.go).
 	powerMu sync.Mutex
 	power   map[string]*powerState
+
+	// Semaphores bound concurrent on-demand docker/ssh log processes.
+	logFetchSem  chan struct{}
+	logStreamSem chan struct{}
 }
 
 func NewServer(cfg *config.Config, disc *discovery.Discoverer, a *auth.Authenticator, st *store.Store, dep *deploy.Service) (*Server, error) {
@@ -73,8 +81,10 @@ func NewServer(cfg *config.Config, disc *discovery.Discoverer, a *auth.Authentic
 		return nil, err
 	}
 	return &Server{cfg: cfg, disc: disc, auth: a, st: st, deploy: dep, tmpl: tmpl,
-		apiKeys: auth.NewConfigKeys(cfg.API.Keys),
-		power:   map[string]*powerState{}}, nil
+		apiKeys:      auth.NewConfigKeys(cfg.API.Keys),
+		power:        map[string]*powerState{},
+		logFetchSem:  make(chan struct{}, 8),
+		logStreamSem: make(chan struct{}, 6)}, nil
 }
 
 func (s *Server) renderBookings(w http.ResponseWriter, data bookingsPage) {
@@ -116,6 +126,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/deployments/", s.auth.RequireUser(http.HandlerFunc(s.handleDeployDetail)))
 	mux.Handle("/deployments/stream/", s.auth.RequireUser(http.HandlerFunc(s.handleDeployStream)))
 	mux.Handle("/deploy/rollback", s.auth.RequireUser(http.HandlerFunc(s.handleDeployRollback)))
+	mux.Handle("/logs", s.auth.RequireUser(http.HandlerFunc(s.handleLogsPage)))
+	mux.Handle("/logs/stream", s.auth.RequireUser(http.HandlerFunc(s.handleLogsStream)))
+	mux.Handle("/logs/download", s.auth.RequireUser(http.HandlerFunc(s.handleLogsDownload)))
 
 	// Admin-only management.
 	mux.Handle("/admin/users", s.auth.RequireAdmin(http.HandlerFunc(s.handleAdminUsers)))
@@ -176,6 +189,14 @@ type pageData struct {
 	AutomationEnabled   bool
 	AutomationSlots     []slotView
 	AutomationScannedAt string
+
+	// Production* describe the production-like env(s) (config.Production):
+	// plain systemd services on a dedicated host, deployed via Jenkins +
+	// systemctl, not Docker. No env power / logs for these (see discovery
+	// package doc). ProductionEnabled is false when none are configured.
+	ProductionEnabled   bool
+	ProductionSlots     []slotView
+	ProductionScannedAt string
 }
 
 // slotView pairs a discovered slot with its current active booking (if any)
@@ -211,16 +232,20 @@ func (s *Server) StartStatusLoop(ctx context.Context) {
 func (s *Server) refreshStatus(ctx context.Context) {
 	staging, _ := s.st.ListEnvironments(store.ServerStaging)
 	automation, _ := s.st.ListEnvironments(store.ServerAutomation)
+	production, _ := s.st.ListEnvironments(store.ServerProduction)
 	stagingSlots := s.disc.StatusStaging(ctx, activeOnly(staging))
 	automationSlots := s.disc.StatusAutomation(ctx, s.cfg.Automation, activeOnly(automation))
+	productionSlots := s.disc.StatusProduction(ctx, s.cfg.Production, activeOnly(production))
 
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
 	s.statusAt = time.Now()
 	s.stagingStatus = stagingSlots
 	s.automationStatus = automationSlots
+	s.productionStatus = productionSlots
 	s.settleWarmups(stagingSlots)
 	s.settleWarmups(automationSlots)
+	s.settleWarmups(productionSlots)
 }
 
 func activeOnly(envs []store.Environment) []store.Environment {
@@ -238,6 +263,13 @@ func (s *Server) cachedStatus() (staging, automation []discovery.Slot, at time.T
 	s.statusMu.RLock()
 	defer s.statusMu.RUnlock()
 	return s.stagingStatus, s.automationStatus, s.statusAt
+}
+
+// cachedProductionStatus returns the last production-env status snapshot.
+func (s *Server) cachedProductionStatus() []discovery.Slot {
+	s.statusMu.RLock()
+	defer s.statusMu.RUnlock()
+	return s.productionStatus
 }
 
 // visible drops slots hidden by config or by the in-app admin setting. The
@@ -348,6 +380,15 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		data.AutomationSlots = autoViews
 		data.AutomationScannedAt = data.ScannedAt
+	}
+	prodSlots := s.visible(s.cachedProductionStatus())
+	if data.ProductionEnabled = len(prodSlots) > 0; data.ProductionEnabled {
+		prodViews := make([]slotView, 0, len(prodSlots))
+		for _, sl := range prodSlots {
+			prodViews = append(prodViews, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name]})
+		}
+		data.ProductionSlots = prodViews
+		data.ProductionScannedAt = data.ScannedAt
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "dashboard.html", data); err != nil {

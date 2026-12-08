@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service Logs — Staging Platform</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="topbar">
+    <h1>Service Logs</h1>
+    {{template "navlinks" .}}
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <form method="get" action="/logs" class="bookform">
+      <label class="slot">Environment
+        <select name="env" required>
+          <option value="">-- select env --</option>
+          {{if .StagingEnvs}}
+          <optgroup label="Staging">
+            {{range .StagingEnvs}}<option value="{{.}}" {{if eq . $.SelectedEnv}}selected{{end}}>{{.}}</option>{{end}}
+          </optgroup>
+          {{end}}
+          {{if .AutomationEnvs}}
+          <optgroup label="Staging Automation">
+            {{range .AutomationEnvs}}<option value="{{.}}" {{if eq . $.SelectedEnv}}selected{{end}}>{{.}}</option>{{end}}
+          </optgroup>
+          {{end}}
+        </select>
+      </label>
+
+      <label>Service
+        <select name="service">
+          {{range .Services}}<option value="{{.}}" {{if eq . $.SelectedService}}selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </label>
+
+      <label>Tail
+        <select name="tail">
+          {{range .TailOptions}}<option value="{{.}}" {{if eq . $.Tail}}selected{{end}}>{{.}} lines</option>{{end}}
+        </select>
+      </label>
+
+      <label>Since
+        <select name="since">
+          <option value="" {{if eq .Since ""}}selected{{end}}>All</option>
+          {{range .SinceOptions}}<option value="{{.}}" {{if eq . $.Since}}selected{{end}}>Last {{.}}</option>{{end}}
+        </select>
+      </label>
+
+      <button type="submit" class="btn small">Load logs</button>
+    </form>
+  </section>
+
+  {{if .SelectedEnv}}
+  <section class="panel">
+    <div class="log-header">
+      <div class="log-tabs">
+        {{range .Services}}
+        <a class="log-tab{{if eq . $.SelectedService}} active{{end}}"
+           href="/logs?env={{$.SelectedEnv}}&amp;service={{.}}&amp;tail={{$.Tail}}{{if $.Since}}&amp;since={{$.Since}}{{end}}">{{.}}</a>
+        {{end}}
+      </div>
+      <div class="log-meta">
+        {{if .ContainerName}}<span>Container: <code>{{.ContainerName}}</code></span>{{end}}
+        {{if .SelectedServer}}<span class="tag">{{.SelectedServer}}</span>{{end}}
+        {{if .FetchedAt}}<span>Fetched: {{.FetchedAt}}</span>{{end}}
+      </div>
+    </div>
+
+    {{if .StreamURL}}
+    <div class="log-toolbar">
+      <button type="button" id="liveBtn" class="btn small">Start live</button>
+      <span id="liveStatus" class="live-status"><span class="live-dot"></span><span id="liveText">Snapshot</span></span>
+      <input type="search" id="filterInput" class="log-filter" placeholder="Filter loaded lines (client-side)...">
+      <span id="lineCount" class="hint"></span>
+      <label class="log-opt"><input type="checkbox" id="wrapToggle" checked> Wrap</label>
+      <label class="log-opt"><input type="checkbox" id="scrollToggle" checked> Auto-scroll</label>
+      <button type="button" id="copyBtn" class="btn small">Copy</button>
+      {{if .DownloadURL}}<a class="btn small" href="{{.DownloadURL}}">Download</a>{{end}}
+    </div>
+    {{end}}
+
+    {{if .Error}}<div class="banner error">{{.Error}}</div>{{end}}
+    {{if .Truncated}}<div class="banner warn">Output truncated at 2 MiB to keep the server lightweight. Reduce tail or narrow the time window with Since.</div>{{end}}
+    <div id="streamBanner" class="banner error" hidden></div>
+
+    <pre id="log" class="console log-console">{{.Log}}</pre>
+    <p class="hint">Logs are fetched directly on demand from Docker and are not stored on this web server. Live streams stop automatically after 10 minutes.</p>
+  </section>
+  {{else}}
+  <section class="panel">
+    <p class="empty">Select an environment and service (<code>watersheep</code> or <code>fisherman</code>) above, or click <b>logs</b> on any card in the <a class="navlink" href="/">Dashboard</a>.</p>
+  </section>
+  {{end}}
+</main>
+
+<script>
+(function () {
+  var logEl = document.getElementById('log');
+  if (!logEl) return;
+
+  var liveBtn = document.getElementById('liveBtn');
+  var liveStatus = document.getElementById('liveStatus');
+  var liveText = document.getElementById('liveText');
+  var filterInput = document.getElementById('filterInput');
+  var lineCount = document.getElementById('lineCount');
+  var wrapToggle = document.getElementById('wrapToggle');
+  var scrollToggle = document.getElementById('scrollToggle');
+  var copyBtn = document.getElementById('copyBtn');
+  var streamBanner = document.getElementById('streamBanner');
+  var streamURL = {{if .StreamURL}}"{{.StreamURL}}"{{else}}""{{end}};
+
+  var MAX_LIVE_LINES = 2000;
+  var initial = logEl.textContent;
+  var allLines = initial ? initial.replace(/\n$/, '').split('\n') : [];
+  var es = null;
+  var streaming = false;
+
+  function renderLines() {
+    var q = filterInput ? filterInput.value.toLowerCase() : '';
+    var shown = q ? allLines.filter(function (l) { return l.toLowerCase().indexOf(q) !== -1; }) : allLines;
+    logEl.textContent = shown.join('\n') + (shown.length ? '\n' : '');
+    if (lineCount) {
+      lineCount.textContent = q ? (shown.length + ' / ' + allLines.length + ' lines') : (allLines.length + ' lines');
+    }
+    if (scrollToggle && scrollToggle.checked) {
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+  }
+
+  function setStatus(state, text) {
+    if (liveStatus) liveStatus.className = 'live-status ' + state;
+    if (liveText) liveText.textContent = text;
+  }
+
+  function showBanner(msg) {
+    if (!streamBanner) return;
+    streamBanner.textContent = msg;
+    streamBanner.hidden = !msg;
+  }
+
+  function stopStream(reason) {
+    if (es) {
+      es.close();
+      es = null;
+    }
+    streaming = false;
+    if (liveBtn) liveBtn.textContent = 'Start live';
+    setStatus('', reason || 'Stopped');
+  }
+
+  function startStream() {
+    if (!streamURL || streaming) return;
+    showBanner('');
+    allLines = [];
+    renderLines();
+    streaming = true;
+    if (liveBtn) liveBtn.textContent = 'Stop live';
+    setStatus('connecting', 'Connecting...');
+
+    es = new EventSource(streamURL);
+    es.addEventListener('ready', function () {
+      setStatus('live', 'Live');
+    });
+    es.addEventListener('log', function (e) {
+      allLines.push(e.data);
+      if (allLines.length > MAX_LIVE_LINES) {
+        allLines = allLines.slice(allLines.length - MAX_LIVE_LINES);
+      }
+      renderLines();
+    });
+    es.addEventListener('done', function (e) {
+      stopStream('Ended');
+      if (e.data) showBanner(e.data);
+    });
+    es.addEventListener('stream_error', function (e) {
+      stopStream('Error');
+      showBanner(e.data || 'Live log stream failed.');
+    });
+    es.onerror = function () {
+      if (streaming) {
+        stopStream('Disconnected');
+        showBanner('Live stream disconnected.');
+      }
+    };
+  }
+
+  if (liveBtn) {
+    liveBtn.addEventListener('click', function () {
+      if (streaming) {
+        stopStream('Stopped');
+      } else {
+        startStream();
+      }
+    });
+  }
+  if (filterInput) {
+    filterInput.addEventListener('input', renderLines);
+  }
+  if (wrapToggle) {
+    wrapToggle.addEventListener('change', function () {
+      logEl.classList.toggle('nowrap', !wrapToggle.checked);
+    });
+  }
+  if (copyBtn) {
+    copyBtn.addEventListener('click', function () {
+      var text = logEl.textContent;
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(text).then(function () {
+        copyBtn.textContent = 'Copied';
+        setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1200);
+      });
+    });
+  }
+
+  window.addEventListener('beforeunload', function () { if (es) es.close(); });
+  window.addEventListener('pagehide', function () { if (es) es.close(); });
+  renderLines();
+})();
+</script>
+</body>
+</html>

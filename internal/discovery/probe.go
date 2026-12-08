@@ -48,13 +48,21 @@ type probeResult struct {
 // `curl http://<host>:<port>/actuator/info`: HTTP 200 means the service is up,
 // anything else (refused, timeout, non-2xx) means down.
 func probeActuator(ctx context.Context, host, port string) probeResult {
-	url := "http://" + net.JoinHostPort(host, port) + "/actuator/info"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	return probeActuatorURL(ctx, "http://"+net.JoinHostPort(host, port)+"/actuator/info")
+}
+
+// probeActuatorURL is probeActuator for a fully-formed URL instead of a
+// host:port pair (used for production.slots[].probeURLs, which may point
+// anywhere - a different host, a reverse proxy path, https, ...). Same
+// request/response shape as a Spring Boot /actuator/info: HTTP 2xx + optional
+// {"build":{"version":...}} body.
+func probeActuatorURL(ctx context.Context, rawURL string) probeResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return probeResult{Status: "bad probe url"}
 	}
 	start := time.Now()
-	resp, err := probeClient.Do(req)
+	resp, err := clientFor(rawURL).Do(req)
 	if err != nil {
 		return probeResult{Status: "no response: " + probeReason(err)}
 	}

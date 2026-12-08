@@ -77,18 +77,25 @@ func probeServices(ctx context.Context, host string, slots []Slot) {
 	for i := range slots {
 		for j := range slots[i].Services {
 			svc := &slots[i].Services[j]
-			if svc.HostPort == "" && len(svc.wboURLs) == 0 {
+			if svc.HostPort == "" && len(svc.wboURLs) == 0 && svc.ProbeURL == "" {
 				continue
 			}
 			wg.Add(1)
 			go func(svc *Service) {
 				defer wg.Done()
 				var res probeResult
-				if len(svc.wboURLs) > 0 {
+				switch {
+				case len(svc.wboURLs) > 0:
 					// One URL only: a domain that doesn't answer costs a full
 					// probe timeout, so trying several would multiply it.
 					res = probeDetails(ctx, svc.wboURLs[0])
-				} else {
+				case svc.ProbeURL != "":
+					// production.slots[].probeURLs point at a Spring Boot
+					// /actuator/info-shaped endpoint (same body as the
+					// normal docker-based check), unlike wboURLs which parse
+					// a WBO details.json.
+					res = probeActuatorURL(ctx, svc.ProbeURL)
+				default:
 					res = probeActuator(ctx, host, svc.HostPort)
 				}
 				svc.Status = res.Status

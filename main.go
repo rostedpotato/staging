@@ -62,6 +62,7 @@ func main() {
 		log.Printf("WARNING: automation.host not set -> automation discovery and status checks will fail")
 	}
 	seedEnvironments(st, disc, cfg)
+	syncProductionEnvs(st, cfg)
 	if err := st.FailStaleDiscoveryRuns(); err != nil {
 		log.Printf("discovery: close stale runs: %v", err)
 	}
@@ -120,6 +121,27 @@ func seedEnvironments(st *store.Store, disc *discovery.Discoverer, cfg *config.C
 		return
 	}
 	log.Printf("seeded %d environments (run discovery from /admin/discovery to refresh)", len(seed))
+}
+
+// syncProductionEnvs upserts production.slots from config into the inventory
+// on every boot (unlike seedEnvironments, which only runs once on an empty
+// table): there is no docker/SSH discovery for this host, so config.json is
+// the only source of truth and must always take effect after an edit+restart.
+// A slot removed from config is left alone (not marked missing) so its
+// bookings/deployments history stays intact; delete it by hand if needed.
+func syncProductionEnvs(st *store.Store, cfg *config.Config) {
+	if len(cfg.Production.Slots) == 0 {
+		return
+	}
+	var changes []store.EnvChange
+	for _, s := range cfg.Production.Slots {
+		changes = append(changes, store.EnvChange{Name: s.Name, Server: store.ServerProduction, Kind: "new"})
+	}
+	if err := st.ApplyEnvChanges(changes); err != nil {
+		log.Printf("sync production environments: %v", err)
+		return
+	}
+	log.Printf("synced %d production environment(s) from config", len(changes))
 }
 
 // bootstrapAdmin creates the very first admin account if the database has no
