@@ -127,8 +127,11 @@ func (s *Server) powerPlans(now time.Time) map[string]powerPlan {
 	plans := map[string]powerPlan{}
 	for _, e := range envs {
 		// Production-like envs have no stop/start (plain systemd, no docker
-		// compose on that host); see discovery.StatusProduction.
-		if e.Status != store.EnvActive || e.Server == store.ServerProduction {
+		// compose on that host); see discovery.StatusProduction. An env with
+		// a manually overridden service (see hasManualOverride) has no real
+		// container reachable from this platform's docker host / automation
+		// host either, so auto power must leave it alone too.
+		if e.Status != store.EnvActive || e.Server == store.ServerProduction || hasManualOverride(&e) {
 			continue
 		}
 		plans[e.Name] = planFor(planInput{

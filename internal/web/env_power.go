@@ -33,6 +33,22 @@ var errPowerBusy = errors.New("already being stopped or started")
 // errEnvBooked means a stop was refused because somebody holds the env now.
 var errEnvBooked = errors.New("the env is booked right now")
 
+// hasManualOverride reports whether any configured service of env is checked
+// by a manually entered probe URL instead of the normal docker/SSH discovery
+// path (see /admin/production's per-service Auto/Manual picker, used e.g. for
+// development-07 which lives on a different VM/port than the rest of
+// staging). The special "wbo" key is excluded: WBO is always a manual URL on
+// every env (there is no default host for it), so it alone must never block
+// stop/start of an otherwise-normal env.
+func hasManualOverride(env *store.Environment) bool {
+	for svc, url := range env.ProbeURLs {
+		if svc != wboFieldKey && url != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // envRow is one line of /admin/envs.
 type envRow struct {
 	Name       string
@@ -85,8 +101,10 @@ func (s *Server) handleAdminEnvs(w http.ResponseWriter, r *http.Request) {
 	for _, e := range envs {
 		// Production-like envs are plain systemd services (no docker compose
 		// on this host), so stop/start never applies to them; see
-		// discovery.StatusProduction.
-		if e.Status != store.EnvActive || e.Server == store.ServerProduction {
+		// discovery.StatusProduction. An env with a manually overridden
+		// service (see hasManualOverride) has no real container reachable
+		// from this platform's docker host / automation host either.
+		if e.Status != store.EnvActive || e.Server == store.ServerProduction || hasManualOverride(&e) {
 			continue
 		}
 		sl := live[e.Name]
@@ -138,6 +156,18 @@ func (s *Server) handleEnvPower(w http.ResponseWriter, r *http.Request, verb str
 	env, err := s.st.GetEnvironment(name)
 	if err != nil || env == nil || env.Status != store.EnvActive {
 		redirectTo(w, r, "/admin/envs", "", "unknown env "+name)
+		return
+	}
+	// An env with any service checked by a manual probe URL override (see
+	// /admin/production, e.g. development-07 living on a different VM/port
+	// than the rest of staging) has no real container on this platform's
+	// docker host / automation host - `docker compose -p ... stop|start`
+	// would run against the WRONG host and fail with a misleading
+	// "container not found", or worse, silently match an unrelated
+	// container if the env name happens to collide. Refuse up front instead.
+	if hasManualOverride(env) {
+		redirectTo(w, r, "/admin/envs", "",
+			fmt.Sprintf("%s has a manually overridden service (checked by a custom probe URL, not a local Docker container); stop/start from this platform is not supported for it.", name))
 		return
 	}
 
