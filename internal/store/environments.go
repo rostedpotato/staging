@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -32,8 +34,12 @@ type Environment struct {
 	DesiredState string
 	// DesiredChangedAt is when DesiredState last changed (zero if never).
 	DesiredChangedAt time.Time
-	FirstSeen        string
-	LastSeen         string
+	// ProbeURLs holds health-check URLs for a ServerProduction env, keyed by
+	// service name (plus the special key "wbo"). Empty for staging/automation
+	// envs, which are checked by port/docker discovery instead.
+	ProbeURLs map[string]string
+	FirstSeen string
+	LastSeen  string
 }
 
 // EnvChange is one row of a discovery diff.
@@ -48,7 +54,7 @@ type EnvChange struct {
 // ListEnvironments returns envs ordered by server then name. If server is
 // non-empty, only that server's envs are returned.
 func (s *Store) ListEnvironments(server string) ([]Environment, error) {
-	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, first_seen, last_seen FROM environments`
+	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, first_seen, last_seen FROM environments`
 	var args []any
 	if server != "" {
 		q += ` WHERE server = ?`
@@ -63,13 +69,15 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 	var out []Environment
 	for rows.Next() {
 		var e Environment
-		var ports, changed string
-		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &e.FirstSeen, &e.LastSeen); err != nil {
+		var ports, changed, probeURLs string
+		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &e.FirstSeen, &e.LastSeen); err != nil {
 			return nil, err
 		}
 		e.DesiredChangedAt = parseTime(changed)
 		e.Ports = map[string]int{}
 		_ = json.Unmarshal([]byte(ports), &e.Ports)
+		e.ProbeURLs = map[string]string{}
+		_ = json.Unmarshal([]byte(probeURLs), &e.ProbeURLs)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -218,4 +226,81 @@ func samePorts(a, b map[string]int) bool {
 		}
 	}
 	return true
+}
+
+// ErrEnvExists is returned by CreateProductionEnv for a name already in use.
+var ErrEnvExists = errors.New("an environment with that name already exists")
+
+// CreateProductionEnv adds a new admin-managed env on the "production"
+// server (see ServerProduction): no docker/SSH discovery, just the
+// health-check URLs given here (keyed by service name, plus the special key
+// "wbo"; empty/missing values mean "not checked yet", shown as unknown).
+func (s *Store) CreateProductionEnv(name string, probeURLs map[string]string) error {
+	if probeURLs == nil {
+		probeURLs = map[string]string{}
+	}
+	raw, err := json.Marshal(probeURLs)
+	if err != nil {
+		return err
+	}
+	now := nowUTC()
+	_, err = s.db.Exec(`
+		INSERT INTO environments (name, server, ports, status, probe_urls, first_seen, last_seen, updated_at)
+		VALUES (?, ?, '{}', ?, ?, ?, ?, ?)`,
+		name, ServerProduction, EnvActive, string(raw), now, now, now)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return ErrEnvExists
+	}
+	return err
+}
+
+// UpdateProbeURLs replaces the stored health-check URLs for a production env.
+func (s *Store) UpdateProbeURLs(name string, probeURLs map[string]string) error {
+	if probeURLs == nil {
+		probeURLs = map[string]string{}
+	}
+	raw, err := json.Marshal(probeURLs)
+	if err != nil {
+		return err
+	}
+	now := nowUTC()
+	res, err := s.db.Exec(`UPDATE environments SET probe_urls = ?, updated_at = ? WHERE name = ? AND server = ?`,
+		string(raw), now, name, ServerProduction)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("unknown production env " + name)
+	}
+	return nil
+}
+
+// DeleteProductionEnv permanently removes an admin-added production env. It
+// refuses if any booking or deployment still references it, since those rows
+// carry the env name as a plain string (no foreign key) and would otherwise
+// point at nothing. Unlike discovered staging/automation envs (which are only
+// ever marked "missing", never deleted, see ApplyEnvChanges), production envs
+// are fully admin-managed, so a real delete is appropriate once truly unused.
+func (s *Store) DeleteProductionEnv(name string) error {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM reservations WHERE slot = ?`, name).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("cannot delete %q: it has %d booking(s) in history", name, n)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM deployments WHERE slot = ?`, name).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("cannot delete %q: it has %d deployment(s) in history", name, n)
+	}
+	res, err := s.db.Exec(`DELETE FROM environments WHERE name = ? AND server = ?`, name, ServerProduction)
+	if err != nil {
+		return err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return errors.New("unknown production env " + name)
+	}
+	return nil
 }

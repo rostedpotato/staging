@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Production envs — Staging Platform</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="topbar">
+    <h1>Production-like environments</h1>
+    {{template "navlinks" .}}
+  </div>
+  {{if .Notice}}<div class="banner ok">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="banner error">{{.Error}}</div>{{end}}
+</header>
+<main>
+  <section class="panel">
+    <h2>What this is</h2>
+    <p class="hint">An env here is NOT discovered automatically: no <code>docker ps</code>, no SSH, no
+      stop/start, no log viewer. It is purely a dashboard card health-checked by curling the URL(s) you
+      enter below (must answer like a Spring Boot <code>/actuator/info</code>: HTTP 2xx, optional
+      <code>{"build":{"version":"..."}}</code> body for the version shown). Leave a field empty if that
+      service/WBO isn't reachable yet — it shows as "unknown" (grey), not "down" (red).</p>
+    <p class="hint"><b>Deploy:</b> once created, the env name appears in the Deploy page's slot list and
+      deploys through the exact same Jenkins job as staging (<code>deploy-ws</code>/<code>deploy-fs</code>/
+      <code>deploy-wbo</code> with <code>ENV=&lt;name&gt;</code>) — not the <code>-automation</code> jobs.
+      The Jenkins pipeline itself must already have a branch for this env name (see <code>Pipeline_Jenkins/</code>
+      in the repo, e.g. the existing <code>0eu</code> case) for the deploy to actually reach the right host.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Add a new environment</h2>
+    <form method="post" action="/admin/production/create" class="bookform">
+      <label>Env name <span class="required-mark">*</span>
+        <input type="text" name="name" placeholder="e.g. 0eu" pattern="[a-z0-9][a-z0-9-]{0,40}" maxlength="41" required>
+      </label>
+      {{range .Services}}
+      <label>{{.}} probe URL
+        <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.3.135:9005/actuator/info">
+      </label>
+      {{end}}
+      <label>wbo probe URL (details.json)
+        <input type="url" name="probeurl_wbo" placeholder="https://0eu.pos-parkee.local/details.json">
+      </label>
+      <button type="submit" class="btn">Create environment</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Existing environments</h2>
+    <table class="audit">
+      <thead><tr><th>Env</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Action</th></tr></thead>
+      <tbody>
+        {{range .Envs}}
+        {{$env := .}}
+        <tr>
+          <td><b>{{.Name}}</b></td>
+          <td><span class="badge {{.Overall}}">{{.Overall}}</span></td>
+          {{range $.Services}}<td class="hint">{{index $env.ProbeURLs .}}</td>{{end}}
+          <td class="hint">{{index .ProbeURLs "wbo"}}</td>
+          <td class="actions">
+            <details>
+              <summary class="btn small">Edit</summary>
+              <form method="post" action="/admin/production/update" class="bookform">
+                <input type="hidden" name="name" value="{{.Name}}">
+                {{range $.Services}}
+                <label>{{.}} probe URL
+                  <input type="url" name="probeurl_{{.}}" value="{{index $env.ProbeURLs .}}" placeholder="http://10.20.3.135:9005/actuator/info">
+                </label>
+                {{end}}
+                <label>wbo probe URL
+                  <input type="url" name="probeurl_wbo" value="{{index $env.ProbeURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/details.json">
+                </label>
+                <button type="submit" class="btn small">Save</button>
+              </form>
+            </details>
+            <form method="post" action="/admin/production/delete"
+                  onsubmit="return confirm('Delete {{.Name}}? This only works if it has no booking/deployment history.')">
+              <input type="hidden" name="name" value="{{.Name}}">
+              <button type="submit" class="btn small danger">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="6" class="empty">No production environments yet. Add one above.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

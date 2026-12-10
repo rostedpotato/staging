@@ -24,8 +24,8 @@ const (
 )
 
 var (
-	maxLogBytes          = 2 << 20        // 2 MiB cap for one-shot fetch
-	maxLogLineBytes      = 64 << 10       // 64 KiB cap per streamed line
+	maxLogBytes          = 2 << 20  // 2 MiB cap for one-shot fetch
+	maxLogLineBytes      = 64 << 10 // 64 KiB cap per streamed line
 	logFetchTimeout      = 30 * time.Second
 	logStreamMaxDuration = 10 * time.Minute
 	logWaitDelay         = 3 * time.Second

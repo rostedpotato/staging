@@ -4,44 +4,42 @@ import (
 	"context"
 	"sort"
 
-	"parkee/staging-platform/internal/config"
 	"parkee/staging-platform/internal/store"
 )
 
-// StatusProduction builds dashboard cards for the production-like env(s)
-// (see config.Production): no docker, no SSH, no git/nginx info - just a
-// generic HTTP health check per service, from each slot's configured
-// ProbeURLs, plus WBO via its own details.json URL (WBOURL). A service with
-// no URL configured yet is shown "unknown" (grey, does not turn the slot red)
-// until its placeholder is filled in.
-func (d *Discoverer) StatusProduction(ctx context.Context, prod config.Production, envs []store.Environment) []Slot {
-	bySlot := map[string]config.ProductionSlot{}
-	for _, s := range prod.Slots {
-		bySlot[s.Name] = s
-	}
+// wboProbeKey is the map key under which the WBO details.json URL is stored
+// in an Environment's ProbeURLs, alongside the regular service keys.
+const wboProbeKey = "wbo"
+
+// StatusProduction builds dashboard cards for admin-managed, production-like
+// env(s) (see store.ServerProduction / /admin/production): no docker, no
+// SSH, no git/nginx info - just a generic HTTP health check per service, from
+// each env's stored ProbeURLs, plus WBO via its own details.json URL (stored
+// under the "wbo" key). A service with no URL configured yet is shown
+// "unknown" (grey, does not turn the slot red) until it is filled in.
+func (d *Discoverer) StatusProduction(ctx context.Context, envs []store.Environment) []Slot {
 	slots := make([]Slot, 0, len(envs))
 	for _, e := range envs {
-		cfgSlot := bySlot[e.Name]
 		services := make([]Service, 0, len(d.cfg.Services)+1)
 		for _, name := range d.cfg.Services {
 			svc := Service{Name: name, Found: true, noLogs: true}
-			if url := cfgSlot.ProbeURLs[name]; url != "" {
+			if url := e.ProbeURLs[name]; url != "" {
 				svc.ProbeURL = url
 				svc.State, svc.Health = "down", "none"
 			} else {
 				svc.State, svc.Health = "unknown", "none"
-				svc.Status = "no probe URL configured yet (set production.slots[].probeURLs." + name + " in config.json)"
+				svc.Status = "no probe URL configured yet (edit this env on /admin/production)"
 			}
 			services = append(services, svc)
 		}
 		var wboURLs []string
-		if cfgSlot.WBOURL != "" {
-			wboURLs = []string{cfgSlot.WBOURL}
+		if url := e.ProbeURLs[wboProbeKey]; url != "" {
+			wboURLs = []string{url}
 		}
 		wbo := newWBOService(wboURLs)
 		wbo.noLogs = true
 		if len(wboURLs) == 0 {
-			wbo.Status = "no probe URL configured yet (set production.slots[].wboUrl in config.json)"
+			wbo.Status = "no probe URL configured yet (edit this env on /admin/production)"
 		}
 		services = append(services, wbo)
 		slots = append(slots, Slot{Name: e.Name, Desired: e.DesiredState, Services: services})
