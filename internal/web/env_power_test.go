@@ -78,6 +78,38 @@ func TestEnvPower_RBAC(t *testing.T) {
 	}
 }
 
+// An env with a manually overridden service (see /admin/production's
+// Auto/Manual picker, e.g. development-07 on a different VM/port) has no
+// real container reachable from this platform's docker host, so stop/start
+// must be refused up front instead of calling docker compose against the
+// wrong host.
+func TestEnvPower_RefusesManualOverride(t *testing.T) {
+	bin, logFile := fakeDockerBin(t)
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	if err := st.UpdateProbeURLs("dev-04", map[string]string{"fisherman": "http://10.20.0.201:30007/actuator/info"}); err != nil {
+		t.Fatal(err)
+	}
+
+	loc := locationOf(t, post(t, admin, ts.URL+"/admin/envs/stop", url.Values{"env": {"dev-04"}}))
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect, got %s", loc)
+	}
+	if len(composeCalls(logFile)) != 0 {
+		t.Fatal("docker compose must never be called for a manually overridden env")
+	}
+	if e, _ := st.GetEnvironment("dev-04"); e.DesiredState != store.DesiredRunning {
+		t.Fatal("desired state must not change when stop is refused")
+	}
+
+	// It must also not appear in the /admin/envs table at all.
+	page := body(t, admin, ts.URL+"/admin/envs")
+	if strings.Contains(page, "dev-04") {
+		t.Fatal("manually overridden env should not be listed on /admin/envs")
+	}
+}
+
 func TestEnvPower_StopThenStart(t *testing.T) {
 	bin, logFile := fakeDockerBin(t)
 	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")

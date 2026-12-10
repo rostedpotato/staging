@@ -25,7 +25,11 @@
         two ways, picked per service: <b>Auto</b> (just a port, curled on the server's usual probe host /
         automation host — same as a docker-discovered env) or <b>Manual</b> (a full URL you enter yourself,
         for an env whose host doesn't share that usual probe host, e.g. a different VM/port). No docker ps,
-        no logs, no stop/start for a manually-added one though — there is no real container to inspect.</li>
+        no logs for a manually-added one though — there is no real container on this host to inspect.
+        <b>If any service here uses Manual, Env power (stop/start) is disabled for this whole env</b> — it
+        also won't appear on <code>/admin/envs</code> at all, since there is no container on this
+        platform's docker host to stop/start (e.g. development-07 on its own VM: stop it by hand there,
+        or over Jenkins/SSH, not from this page).</li>
       <li><b>Production-like</b> — no fixed host/port at all: health is always checked by curling the full
         URL(s) you enter (must answer like <code>/actuator/info</code>: HTTP 2xx, optional
         <code>{"build":{"version":"..."}}</code> body for the version shown). Use this for a host reached
