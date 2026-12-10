@@ -21,11 +21,13 @@
     <p class="hint">Manually add an env that was not found by the normal docker-based discovery,
       in any of the three categories:</p>
     <ul class="hint">
-      <li><b>Staging</b> / <b>Staging Automation</b> — checked by port, exactly like a
-        docker-discovered env (curls <code>&lt;host&gt;:&lt;port&gt;/actuator/info</code>). No docker ps,
+      <li><b>Staging</b> / <b>Staging Automation</b> — each service (watersheep/fisherman) can be checked
+        two ways, picked per service: <b>Auto</b> (just a port, curled on the server's usual probe host /
+        automation host — same as a docker-discovered env) or <b>Manual</b> (a full URL you enter yourself,
+        for an env whose host doesn't share that usual probe host, e.g. a different VM/port). No docker ps,
         no logs, no stop/start for a manually-added one though — there is no real container to inspect.</li>
-      <li><b>Production-like</b> — no fixed host/port at all: health is checked by curling the full URL(s)
-        you enter (must answer like <code>/actuator/info</code>: HTTP 2xx, optional
+      <li><b>Production-like</b> — no fixed host/port at all: health is always checked by curling the full
+        URL(s) you enter (must answer like <code>/actuator/info</code>: HTTP 2xx, optional
         <code>{"build":{"version":"..."}}</code> body for the version shown). Use this for a host reached
         over a different network (e.g. ZeroTier) or with no fixed port.</li>
     </ul>
@@ -48,28 +50,32 @@
           {{range .ServerLabels}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
         </select>
       </label>
-      <div id="createPortFields">
+      <div id="createHostFields" class="svc-check-fields">
         {{range .Services}}
-        <label>{{.}} port
+        <fieldset class="svc-check">
+          <legend>{{.}}</legend>
+          <label class="svc-check-mode"><input type="radio" name="mode_{{.}}" value="auto" checked> Auto (port)</label>
           <input type="number" name="port_{{.}}" min="1" max="65535" placeholder="e.g. 9005">
-        </label>
+          <label class="svc-check-mode"><input type="radio" name="mode_{{.}}" value="manual"> Manual (full URL)</label>
+          <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.0.201:30007/actuator/info">
+        </fieldset>
         {{end}}
       </div>
-      <div id="createProbeFields">
+      <div id="createProdFields">
         {{range .Services}}
         <label>{{.}} probe URL
           <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.3.135:9005/actuator/info">
         </label>
         {{end}}
-        <label>wbo probe URL (details.json)
-          <input type="url" name="probeurl_wbo" placeholder="https://0eu.pos-parkee.local/details.json">
-        </label>
       </div>
+      <label>wbo probe URL (details.json)
+        <input type="url" name="probeurl_wbo" placeholder="https://0eu.pos-parkee.local/details.json">
+      </label>
       <button type="submit" class="btn">Create environment</button>
     </form>
-    <p class="hint">Staging / Staging Automation only need a <b>port</b> (curled on the server's configured
-      probe host / automation host). Production-like only needs full <b>probe URLs</b>. The field group
-      that doesn't apply to the chosen category is hidden automatically.</p>
+    <p class="hint">For Staging / Staging Automation, pick Auto or Manual per service — the field group
+      shown depends on the chosen category. The <b>wbo</b> URL is always a manual full URL, for every
+      category (there is no default host for the web backoffice's details.json check).</p>
   </section>
 
   <section class="panel">
@@ -101,16 +107,22 @@
                     <input type="url" name="probeurl_{{.}}" value="{{index $env.ProbeURLs .}}" placeholder="http://10.20.3.135:9005/actuator/info">
                   </label>
                   {{end}}
-                  <label>wbo probe URL
-                    <input type="url" name="probeurl_wbo" value="{{index $env.ProbeURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/details.json">
-                  </label>
                 {{else}}
                   {{range $.Services}}
-                  <label>{{.}} port
-                    <input type="number" name="port_{{.}}" value="{{index $env.Ports .}}" min="1" max="65535">
-                  </label>
+                  {{$svc := .}}
+                  {{$url := index $env.ProbeURLs $svc}}
+                  <fieldset class="svc-check">
+                    <legend>{{$svc}}</legend>
+                    <label class="svc-check-mode"><input type="radio" name="mode_{{$svc}}" value="auto" {{if not $url}}checked{{end}}> Auto (port)</label>
+                    <input type="number" name="port_{{$svc}}" value="{{index $env.Ports $svc}}" min="1" max="65535">
+                    <label class="svc-check-mode"><input type="radio" name="mode_{{$svc}}" value="manual" {{if $url}}checked{{end}}> Manual (full URL)</label>
+                    <input type="url" name="probeurl_{{$svc}}" value="{{$url}}" placeholder="http://10.20.0.201:30007/actuator/info">
+                  </fieldset>
                   {{end}}
                 {{end}}
+                <label>wbo probe URL
+                  <input type="url" name="probeurl_wbo" value="{{index $env.ProbeURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/details.json">
+                </label>
                 <button type="submit" class="btn small">Save</button>
               </form>
             </details>
@@ -132,16 +144,38 @@
 <script>
 (function () {
   var select = document.getElementById('createServer');
-  var portFields = document.getElementById('createPortFields');
-  var probeFields = document.getElementById('createProbeFields');
-  if (!select) return;
-  function sync() {
+  var hostFields = document.getElementById('createHostFields');
+  var prodFields = document.getElementById('createProdFields');
+
+  function syncCategory() {
+    if (!select) return;
     var isProduction = select.value === 'production';
-    portFields.style.display = isProduction ? 'none' : '';
-    probeFields.style.display = isProduction ? '' : 'none';
+    hostFields.style.display = isProduction ? 'none' : '';
+    prodFields.style.display = isProduction ? '' : 'none';
   }
-  select.addEventListener('change', sync);
-  sync();
+  if (select) {
+    select.addEventListener('change', syncCategory);
+    syncCategory();
+  }
+
+  // For every Auto/Manual radio pair (create form + every inline edit form),
+  // enable only the input that matches the selected mode so an admin can't
+  // accidentally submit a stale value from the other field.
+  function syncModeFields(fieldset) {
+    var auto = fieldset.querySelector('input[type=radio][value=auto]');
+    var manual = fieldset.querySelector('input[type=radio][value=manual]');
+    var portInput = fieldset.querySelector('input[type=number]');
+    var urlInput = fieldset.querySelector('input[type=url]');
+    if (!auto || !manual) return;
+    function apply() {
+      portInput.disabled = !auto.checked;
+      urlInput.disabled = !manual.checked;
+    }
+    auto.addEventListener('change', apply);
+    manual.addEventListener('change', apply);
+    apply();
+  }
+  document.querySelectorAll('fieldset.svc-check').forEach(syncModeFields);
 })();
 </script>
 </body>

@@ -113,6 +113,13 @@ td.empty { color: var(--muted); text-align: center; padding: 20px; }
 .btn.small { width: auto; margin: 0; padding: 5px 10px; font-size: 12px; }
 .btn.danger { border-color: var(--down); color: #ffb4b4; }
 
+/* Per-service Auto(port)/Manual(url) picker on /admin/production */
+.svc-check-fields { display: flex; gap: 12px; flex-wrap: wrap; width: 100%; }
+fieldset.svc-check { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; }
+fieldset.svc-check legend { padding: 0 4px; font-size: 12px; color: var(--muted); }
+.svc-check-mode { flex-direction: row !important; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
+fieldset.svc-check input[disabled] { opacity: 0.4; }
+
 /* co-owner request/approve controls inline in the bookings table */
 .collabform { display: flex; gap: 6px; align-items: center; }
 .collabform input[type="text"] { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); font-size: 12px; width: 110px; }

@@ -64,6 +64,13 @@ func (s *Server) resolveLogTarget(envName, serviceName string) (*store.Environme
 	if !s.disc.ValidLogService(serviceName) {
 		return nil, "", fmt.Errorf("logs are not available for service %q", serviceName)
 	}
+	// A staging/automation service with a manual probe URL override (see
+	// /admin/production: used when an env's host doesn't share the usual
+	// probe host, e.g. development-07) is checked over HTTP, not a local
+	// docker container - so there is nothing for `docker logs` to read.
+	if env.ProbeURLs[serviceName] != "" {
+		return nil, "", fmt.Errorf("logs are not available for %q on env %q (checked by a manual probe URL, not a Docker container)", serviceName, envName)
+	}
 	return env, serviceName, nil
 }
 

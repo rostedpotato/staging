@@ -133,6 +133,31 @@ func TestLogs_AutomationSSH(t *testing.T) {
 	}
 }
 
+// A staging env created with a manual probe URL override for a service (see
+// /admin/production, used e.g. for development-07 living on a different
+// VM/port) has no real docker container for that service, so /logs must
+// reject it with a clear message instead of calling docker.
+func TestLogs_RejectsManualProbeURLOverride(t *testing.T) {
+	bin, _ := fakeLogBin(t, "should not run")
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
+	if err := st.UpdateProbeURLs("dev-04", map[string]string{"watersheep": "http://10.20.0.201:30007/actuator/info"}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=dev-04&service=watersheep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readBody(t, resp)
+	if strings.Contains(body, "should not run") {
+		t.Fatal("fake docker should not have been called for a manual probe URL override")
+	}
+	if !strings.Contains(body, "banner error") || !strings.Contains(body, "manual probe URL") {
+		t.Fatalf("expected a clear error banner, got: %s", body)
+	}
+}
+
 func TestLogs_RejectsInvalidAndHiddenTargets(t *testing.T) {
 	bin, _ := fakeLogBin(t, "should not run")
 	srv, ts, st := newTestServerFull(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04", "dev-hidden", "dev-cfg-hidden", "dev-missing")

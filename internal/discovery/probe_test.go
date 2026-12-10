@@ -74,6 +74,46 @@ func TestStatusStagingProbesStoredPorts(t *testing.T) {
 	}
 }
 
+// A staging env added manually with a per-service probe URL override (see
+// /admin/production: used when the env's host doesn't share the usual
+// probeHost, e.g. development-07 on a different VM/port) must be checked by
+// curling that URL instead of <probeHost>:<port>, and must not expose a
+// container name (no real docker container backs it).
+func TestStatusStaging_ManualProbeURLOverride(t *testing.T) {
+	up := upServer(t, "v9.9.9-manual")
+	d := New(config.Discovery{
+		AppRoot: t.TempDir(), SlotDirPrefix: "agent-", RepoSubdir: "parkee-agent-backoffice",
+		NginxSitesDir: t.TempDir(), Services: []string{"watersheep", "fisherman"},
+		// ProbeHost deliberately wrong/unreachable: the override must bypass it.
+		ProbeHost: "127.0.0.1",
+	})
+	slots := d.StatusStaging(context.Background(), []store.Environment{
+		{
+			Name:      "development-07",
+			Ports:     map[string]int{"fisherman": closedPort(t)}, // would fail if used
+			ProbeURLs: map[string]string{"fisherman": up.URL + "/actuator/info"},
+		},
+	})
+	if len(slots) != 1 {
+		t.Fatalf("want 1 slot, got %d", len(slots))
+	}
+	var fs Service
+	for _, svc := range slots[0].Services {
+		if svc.Name == "fisherman" {
+			fs = svc
+		}
+	}
+	if fs.State != "running" || fs.RunningVersion != "v9.9.9-manual" {
+		t.Fatalf("expected fisherman running via manual override, got %+v", fs)
+	}
+	if fs.Container != "" {
+		t.Fatalf("manual override service must have no container name, got %q", fs.Container)
+	}
+	if fs.HasLogs() {
+		t.Fatalf("manual override service must not expose a logs link")
+	}
+}
+
 func TestStatusAutomationMissingPort(t *testing.T) {
 	up := upServer(t, "v2.95.4-988a036d9c")
 	d := New(config.Discovery{Services: []string{"watersheep", "fisherman"}})
