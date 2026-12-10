@@ -228,33 +228,64 @@ func samePorts(a, b map[string]int) bool {
 	return true
 }
 
-// ErrEnvExists is returned by CreateProductionEnv for a name already in use.
+// ErrEnvExists is returned by CreateManualEnv for a name already in use.
 var ErrEnvExists = errors.New("an environment with that name already exists")
 
-// CreateProductionEnv adds a new admin-managed env on the "production"
-// server (see ServerProduction): no docker/SSH discovery, just the
-// health-check URLs given here (keyed by service name, plus the special key
-// "wbo"; empty/missing values mean "not checked yet", shown as unknown).
-func (s *Store) CreateProductionEnv(name string, probeURLs map[string]string) error {
+// validServer reports whether server is one of the three known categories.
+func validServer(server string) bool {
+	return server == ServerStaging || server == ServerAutomation || server == ServerProduction
+}
+
+// CreateManualEnv adds a new admin-managed env (via /admin/production) on any
+// of the three categories:
+//   - ServerStaging / ServerAutomation: checked by port, like a
+//     docker-discovered env (watersheep/fisherman HostPort), so ports is what
+//     matters; probeURLs is ignored by the status checker for these.
+//   - ServerProduction: checked by curling full URLs (probeURLs, keyed by
+//     service name plus the special key "wbo"); ports is ignored.
+//
+// Both maps are always stored (whichever doesn't apply to the chosen
+// category is simply unused by discovery), so switching a manually-added
+// env's category later never loses previously entered values.
+func (s *Store) CreateManualEnv(name, server string, ports map[string]int, probeURLs map[string]string) error {
+	if !validServer(server) {
+		return fmt.Errorf("invalid server %q", server)
+	}
+	if ports == nil {
+		ports = map[string]int{}
+	}
 	if probeURLs == nil {
 		probeURLs = map[string]string{}
 	}
-	raw, err := json.Marshal(probeURLs)
+	portsRaw, err := json.Marshal(ports)
+	if err != nil {
+		return err
+	}
+	probeRaw, err := json.Marshal(probeURLs)
 	if err != nil {
 		return err
 	}
 	now := nowUTC()
 	_, err = s.db.Exec(`
 		INSERT INTO environments (name, server, ports, status, probe_urls, first_seen, last_seen, updated_at)
-		VALUES (?, ?, '{}', ?, ?, ?, ?, ?)`,
-		name, ServerProduction, EnvActive, string(raw), now, now, now)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, server, string(portsRaw), EnvActive, string(probeRaw), now, now, now)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return ErrEnvExists
 	}
 	return err
 }
 
-// UpdateProbeURLs replaces the stored health-check URLs for a production env.
+// CreateProductionEnv is CreateManualEnv for the production category only,
+// kept as a convenience wrapper (also used by main.go's one-time config.json
+// import and existing tests).
+func (s *Store) CreateProductionEnv(name string, probeURLs map[string]string) error {
+	return s.CreateManualEnv(name, ServerProduction, nil, probeURLs)
+}
+
+// UpdateProbeURLs replaces the stored health-check URLs for an env (normally
+// a production one, but harmless to call on any server - staging/automation
+// status checks simply ignore this column).
 func (s *Store) UpdateProbeURLs(name string, probeURLs map[string]string) error {
 	if probeURLs == nil {
 		probeURLs = map[string]string{}
@@ -264,24 +295,49 @@ func (s *Store) UpdateProbeURLs(name string, probeURLs map[string]string) error 
 		return err
 	}
 	now := nowUTC()
-	res, err := s.db.Exec(`UPDATE environments SET probe_urls = ?, updated_at = ? WHERE name = ? AND server = ?`,
-		string(raw), now, name, ServerProduction)
+	res, err := s.db.Exec(`UPDATE environments SET probe_urls = ?, updated_at = ? WHERE name = ?`,
+		string(raw), now, name)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("unknown production env " + name)
+		return errors.New("unknown env " + name)
 	}
 	return nil
 }
 
-// DeleteProductionEnv permanently removes an admin-added production env. It
-// refuses if any booking or deployment still references it, since those rows
-// carry the env name as a plain string (no foreign key) and would otherwise
-// point at nothing. Unlike discovered staging/automation envs (which are only
-// ever marked "missing", never deleted, see ApplyEnvChanges), production envs
-// are fully admin-managed, so a real delete is appropriate once truly unused.
-func (s *Store) DeleteProductionEnv(name string) error {
+// UpdatePorts replaces the stored ports for a manually-managed staging or
+// automation env (the port number the status checker curls on the fixed
+// probe host / automation host - see discovery.portServices).
+func (s *Store) UpdatePorts(name string, ports map[string]int) error {
+	if ports == nil {
+		ports = map[string]int{}
+	}
+	raw, err := json.Marshal(ports)
+	if err != nil {
+		return err
+	}
+	now := nowUTC()
+	res, err := s.db.Exec(`UPDATE environments SET ports = ?, updated_at = ? WHERE name = ?`,
+		string(raw), now, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("unknown env " + name)
+	}
+	return nil
+}
+
+// DeleteManualEnv permanently removes an admin-added env (any of the three
+// categories, see CreateManualEnv). It refuses if any booking or deployment
+// still references it, since those rows carry the env name as a plain string
+// (no foreign key) and would otherwise point at nothing. Unlike
+// docker-discovered staging/automation envs (which are only ever marked
+// "missing", never deleted, see ApplyEnvChanges), envs added through
+// /admin/production are fully admin-managed, so a real delete is appropriate
+// once truly unused.
+func (s *Store) DeleteManualEnv(name, server string) error {
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM reservations WHERE slot = ?`, name).Scan(&n); err != nil {
 		return err
@@ -295,12 +351,18 @@ func (s *Store) DeleteProductionEnv(name string) error {
 	if n > 0 {
 		return fmt.Errorf("cannot delete %q: it has %d deployment(s) in history", name, n)
 	}
-	res, err := s.db.Exec(`DELETE FROM environments WHERE name = ? AND server = ?`, name, ServerProduction)
+	res, err := s.db.Exec(`DELETE FROM environments WHERE name = ? AND server = ?`, name, server)
 	if err != nil {
 		return err
 	}
 	if rows, _ := res.RowsAffected(); rows == 0 {
-		return errors.New("unknown production env " + name)
+		return errors.New("unknown env " + name)
 	}
 	return nil
+}
+
+// DeleteProductionEnv is DeleteManualEnv for the production category only,
+// kept as a convenience wrapper (existing tests use this name).
+func (s *Store) DeleteProductionEnv(name string) error {
+	return s.DeleteManualEnv(name, ServerProduction)
 }
