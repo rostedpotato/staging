@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"parkee/staging-platform/internal/auth"
@@ -21,36 +23,66 @@ var prodEnvNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 // details.json check, alongside the configured discovery.services keys.
 const wboFieldKey = "wbo"
 
-type productionEnvRow struct {
+// serverOption is one choice in the "category" dropdown of the add-env form.
+type serverOption struct{ Value, Label string }
+
+// manualServerLabels lists the three categories a manually-added env can be
+// created in, in the order shown on the form, each with its own meaning for
+// the status checker (see discovery.StatusStaging/StatusAutomation/
+// StatusProduction):
+//   - staging: checked by curling <probeHost>:<port>/actuator/info, same as a
+//     docker-discovered staging env (no docker/git/nginx info though, since
+//     there is no container to inspect for a manually-added one).
+//   - automation: checked by curling <automation.host>:<port>/actuator/info,
+//     same as a staging-automation env found via SSH discovery.
+//   - production: checked by curling the full URL(s) entered for it (no fixed
+//     host/port assumption at all - can be anywhere, e.g. over ZeroTier).
+var manualServerLabels = []serverOption{
+	{store.ServerStaging, "Staging"},
+	{store.ServerAutomation, "Staging Automation"},
+	{store.ServerProduction, "Production-like"},
+}
+
+type manualEnvRow struct {
 	Name      string
-	ProbeURLs map[string]string // service name (+ "wbo") -> URL, may be empty
+	Server    string
+	Ports     map[string]int    // service name -> port (staging/automation only)
+	ProbeURLs map[string]string // service name (+ "wbo") -> URL (production only)
 	Overall   string            // live status badge, best-effort (may be "unknown" if never scanned)
 }
 
 type adminProductionPage struct {
-	Username string
-	IsAdmin  bool
-	Services []string // from config.Discovery.Services, e.g. watersheep/fisherman
-	Envs     []productionEnvRow
-	Notice   string
-	Error    string
+	Username     string
+	IsAdmin      bool
+	Services     []string // from config.Discovery.Services, e.g. watersheep/fisherman
+	ServerLabels []serverOption
+	Envs         []manualEnvRow
+	Notice       string
+	Error        string
 }
 
-// handleAdminProduction lists every admin-managed "production"-server env
-// (see store.ServerProduction) and shows the form to add a new one. These
-// envs have no docker/SSH discovery at all - only the health-check URLs
-// entered here - and deploy through the exact same Jenkins jobs as staging
-// (see deploy.Service.Start: only ServerAutomation gets the "-automation"
-// job suffix, so a production env's ENV param just reaches the pipeline's
-// own per-env branch, e.g. "0eu").
+// handleAdminProduction lists every admin-added env (any category - staging,
+// staging automation, or production-like, see store.CreateManualEnv) and
+// shows the form to add a new one. Deploy always goes through the same
+// Jenkins job family as staging/automation already do (see deploy.Service.
+// Start: only ServerAutomation gets the "-automation" job suffix), so an env
+// added here with category "Staging" behaves exactly like one found by
+// normal docker discovery, deploy-wise.
 func (s *Server) handleAdminProduction(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	envs, _ := s.st.ListEnvironments(store.ServerProduction)
+	envs, _ := s.st.ListEnvironments("")
+	staging, automation, _ := s.cachedStatus()
 	live := map[string]string{}
+	for _, sl := range staging {
+		live[sl.Name] = sl.Overall()
+	}
+	for _, sl := range automation {
+		live[sl.Name] = sl.Overall()
+	}
 	for _, sl := range s.cachedProductionStatus() {
 		live[sl.Name] = sl.Overall()
 	}
-	rows := make([]productionEnvRow, 0, len(envs))
+	rows := make([]manualEnvRow, 0, len(envs))
 	for _, e := range envs {
 		if e.Status != store.EnvActive {
 			continue
@@ -59,15 +91,16 @@ func (s *Server) handleAdminProduction(w http.ResponseWriter, r *http.Request) {
 		if overall == "" {
 			overall = "unknown"
 		}
-		rows = append(rows, productionEnvRow{Name: e.Name, ProbeURLs: e.ProbeURLs, Overall: overall})
+		rows = append(rows, manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, Overall: overall})
 	}
 	s.render(w, "admin_production.html", adminProductionPage{
-		Username: u.Username,
-		IsAdmin:  true, // route is admin-only
-		Services: s.cfg.Discovery.Services,
-		Envs:     rows,
-		Notice:   r.URL.Query().Get("notice"),
-		Error:    r.URL.Query().Get("error"),
+		Username:     u.Username,
+		IsAdmin:      true, // route is admin-only
+		Services:     s.cfg.Discovery.Services,
+		ServerLabels: manualServerLabels,
+		Envs:         rows,
+		Notice:       r.URL.Query().Get("notice"),
+		Error:        r.URL.Query().Get("error"),
 	})
 }
 
@@ -85,6 +118,30 @@ func (s *Server) collectProbeURLs(r *http.Request) map[string]string {
 	return out
 }
 
+// collectPorts reads port_<service> form fields into a map, skipping blanks.
+// Returns an error naming the field if a non-empty value isn't a valid port.
+func (s *Server) collectPorts(r *http.Request) (map[string]int, error) {
+	out := map[string]int{}
+	for _, svc := range s.cfg.Discovery.Services {
+		v := strings.TrimSpace(r.FormValue("port_" + svc))
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, &portFieldError{svc: svc, raw: v}
+		}
+		out[svc] = n
+	}
+	return out, nil
+}
+
+type portFieldError struct{ svc, raw string }
+
+func (e *portFieldError) Error() string {
+	return "invalid port for \"" + e.svc + "\": \"" + e.raw + "\" (must be 1-65535)"
+}
+
 func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Redirect(w, r, "/admin/production", http.StatusSeeOther)
@@ -96,12 +153,31 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", "env name must be lowercase letters/digits/hyphens, starting with a letter or digit (max 41 chars)")
 		return
 	}
+	server := r.FormValue("server")
+	if server == "" {
+		server = store.ServerProduction
+	}
+	valid := false
+	for _, l := range manualServerLabels {
+		valid = valid || l.Value == server
+	}
+	if !valid {
+		redirectTo(w, r, "/admin/production", "", "invalid category")
+		return
+	}
+
 	probeURLs := s.collectProbeURLs(r)
 	if err := validateProbeURLs(probeURLs); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
-	if err := s.st.CreateProductionEnv(name, probeURLs); err != nil {
+	ports, err := s.collectPorts(r)
+	if err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
+
+	if err := s.st.CreateManualEnv(name, server, ports, probeURLs); err != nil {
 		if err == store.ErrEnvExists {
 			redirectTo(w, r, "/admin/production", "", "an environment named \""+name+"\" already exists")
 			return
@@ -109,10 +185,14 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
-	_ = s.st.Audit(actor.ID, actor.Username, "CREATE_PRODUCTION_ENV", "env", name,
-		map[string]any{"probeURLs": probeURLs})
-	go s.refreshStatus(r.Context())
-	redirectTo(w, r, "/admin/production", "Created environment \""+name+"\". Deploys use the same Jenkins job as staging (ENV="+name+").", "")
+	_ = s.st.Audit(actor.ID, actor.Username, "CREATE_MANUAL_ENV", "env", name,
+		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs})
+	// NOT r.Context(): it is cancelled as soon as this handler returns (right
+	// after the redirect below), which would abort every in-flight probe (for
+	// EVERY env, staging/automation/production alike - refreshStatus scans all
+	// three at once) and show them all as down/timeout for one cycle.
+	go s.refreshStatus(context.Background())
+	redirectTo(w, r, "/admin/production", "Created environment \""+name+"\" ("+server+"). Deploys use the same Jenkins job as staging (ENV="+name+").", "")
 }
 
 func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Request) {
@@ -131,14 +211,24 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	ports, err := s.collectPorts(r)
+	if err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	if err := s.st.UpdateProbeURLs(name, probeURLs); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
-	_ = s.st.Audit(actor.ID, actor.Username, "UPDATE_PRODUCTION_ENV", "env", name,
-		map[string]any{"probeURLs": probeURLs})
-	go s.refreshStatus(r.Context())
-	redirectTo(w, r, "/admin/production", "Updated probe URLs for \""+name+"\".", "")
+	if err := s.st.UpdatePorts(name, ports); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
+	_ = s.st.Audit(actor.ID, actor.Username, "UPDATE_MANUAL_ENV", "env", name,
+		map[string]any{"ports": ports, "probeURLs": probeURLs})
+	// See the comment in handleAdminProductionCreate: must not use r.Context().
+	go s.refreshStatus(context.Background())
+	redirectTo(w, r, "/admin/production", "Updated \""+name+"\".", "")
 }
 
 func (s *Server) handleAdminProductionDelete(w http.ResponseWriter, r *http.Request) {
@@ -148,15 +238,16 @@ func (s *Server) handleAdminProductionDelete(w http.ResponseWriter, r *http.Requ
 	}
 	actor := auth.UserFrom(r.Context())
 	name := strings.TrimSpace(r.FormValue("name"))
-	if name == "" {
-		redirectTo(w, r, "/admin/production", "", "env name required")
+	server := strings.TrimSpace(r.FormValue("server"))
+	if name == "" || server == "" {
+		redirectTo(w, r, "/admin/production", "", "env name and category required")
 		return
 	}
-	if err := s.st.DeleteProductionEnv(name); err != nil {
+	if err := s.st.DeleteManualEnv(name, server); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
-	_ = s.st.Audit(actor.ID, actor.Username, "DELETE_PRODUCTION_ENV", "env", name, nil)
+	_ = s.st.Audit(actor.ID, actor.Username, "DELETE_MANUAL_ENV", "env", name, map[string]any{"server": server})
 	redirectTo(w, r, "/admin/production", "Deleted environment \""+name+"\".", "")
 }
 

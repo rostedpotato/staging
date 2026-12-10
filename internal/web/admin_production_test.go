@@ -99,9 +99,50 @@ func TestAdminProduction_CreateUpdateDelete(t *testing.T) {
 	}
 
 	// Delete.
-	resp = post(t, admin, ts.URL+"/admin/production/delete", url.Values{"name": {"0eu"}})
+	resp = post(t, admin, ts.URL+"/admin/production/delete", url.Values{"name": {"0eu"}, "server": {store.ServerProduction}})
 	resp.Body.Close()
 	if e, _ := st.GetEnvironment("0eu"); e != nil {
 		t.Fatalf("env should be deleted, got %+v", e)
+	}
+}
+
+func TestAdminProduction_CreateStagingCategory(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	resp := post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":            {"manual-staging"},
+		"server":          {store.ServerStaging},
+		"port_watersheep": {"9099"},
+	})
+	resp.Body.Close()
+
+	env, err := st.GetEnvironment("manual-staging")
+	if err != nil || env == nil {
+		t.Fatalf("env not created: %v, %+v", err, env)
+	}
+	if env.Server != store.ServerStaging {
+		t.Fatalf("expected server=staging, got %+v", env)
+	}
+	if env.Ports["watersheep"] != 9099 {
+		t.Fatalf("port not stored: %+v", env.Ports)
+	}
+
+	// Appears on the Deploy page's "Staging" optgroup, not an automation one.
+	page := body(t, admin, ts.URL+"/deploy")
+	if !strings.Contains(page, "manual-staging") {
+		t.Fatalf("expected manual-staging on /deploy page")
+	}
+
+	// Invalid port is rejected.
+	resp = post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":            {"manual-bad"},
+		"server":          {store.ServerStaging},
+		"port_watersheep": {"not-a-port"},
+	})
+	loc := resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect for invalid port, got %s", loc)
 	}
 }

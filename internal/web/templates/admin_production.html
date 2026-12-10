@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Production envs — Staging Platform</title>
+  <title>Manage environments — Staging Platform</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
   <div class="topbar">
-    <h1>Production-like environments</h1>
+    <h1>Manage environments</h1>
     {{template "navlinks" .}}
   </div>
   {{if .Notice}}<div class="banner ok">{{.Notice}}</div>{{end}}
@@ -18,77 +18,131 @@
 <main>
   <section class="panel">
     <h2>What this is</h2>
-    <p class="hint">An env here is NOT discovered automatically: no <code>docker ps</code>, no SSH, no
-      stop/start, no log viewer. It is purely a dashboard card health-checked by curling the URL(s) you
-      enter below (must answer like a Spring Boot <code>/actuator/info</code>: HTTP 2xx, optional
-      <code>{"build":{"version":"..."}}</code> body for the version shown). Leave a field empty if that
-      service/WBO isn't reachable yet — it shows as "unknown" (grey), not "down" (red).</p>
-    <p class="hint"><b>Deploy:</b> once created, the env name appears in the Deploy page's slot list and
-      deploys through the exact same Jenkins job as staging (<code>deploy-ws</code>/<code>deploy-fs</code>/
-      <code>deploy-wbo</code> with <code>ENV=&lt;name&gt;</code>) — not the <code>-automation</code> jobs.
-      The Jenkins pipeline itself must already have a branch for this env name (see <code>Pipeline_Jenkins/</code>
-      in the repo, e.g. the existing <code>0eu</code> case) for the deploy to actually reach the right host.</p>
+    <p class="hint">Manually add an env that was not found by the normal docker-based discovery,
+      in any of the three categories:</p>
+    <ul class="hint">
+      <li><b>Staging</b> / <b>Staging Automation</b> — checked by port, exactly like a
+        docker-discovered env (curls <code>&lt;host&gt;:&lt;port&gt;/actuator/info</code>). No docker ps,
+        no logs, no stop/start for a manually-added one though — there is no real container to inspect.</li>
+      <li><b>Production-like</b> — no fixed host/port at all: health is checked by curling the full URL(s)
+        you enter (must answer like <code>/actuator/info</code>: HTTP 2xx, optional
+        <code>{"build":{"version":"..."}}</code> body for the version shown). Use this for a host reached
+        over a different network (e.g. ZeroTier) or with no fixed port.</li>
+    </ul>
+    <p class="hint"><b>Deploy:</b> once created, the env name appears in the Deploy page's slot list under
+      its category and deploys through the exact same Jenkins job as staging
+      (<code>deploy-ws</code>/<code>deploy-fs</code>/<code>deploy-wbo</code> with <code>ENV=&lt;name&gt;</code>) —
+      the <code>-automation</code> job suffix is used only for the "Staging Automation" category. The Jenkins
+      pipeline itself must already have a branch for this env name (see <code>Pipeline_Jenkins/</code> in the
+      repo, e.g. the existing <code>0eu</code> case) for the deploy to actually reach the right host.</p>
   </section>
 
   <section class="panel">
     <h2>Add a new environment</h2>
-    <form method="post" action="/admin/production/create" class="bookform">
+    <form method="post" action="/admin/production/create" class="bookform" id="createForm">
       <label>Env name <span class="required-mark">*</span>
         <input type="text" name="name" placeholder="e.g. 0eu" pattern="[a-z0-9][a-z0-9-]{0,40}" maxlength="41" required>
       </label>
-      {{range .Services}}
-      <label>{{.}} probe URL
-        <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.3.135:9005/actuator/info">
+      <label>Category <span class="required-mark">*</span>
+        <select name="server" id="createServer">
+          {{range .ServerLabels}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+        </select>
       </label>
-      {{end}}
-      <label>wbo probe URL (details.json)
-        <input type="url" name="probeurl_wbo" placeholder="https://0eu.pos-parkee.local/details.json">
-      </label>
+      <div id="createPortFields">
+        {{range .Services}}
+        <label>{{.}} port
+          <input type="number" name="port_{{.}}" min="1" max="65535" placeholder="e.g. 9005">
+        </label>
+        {{end}}
+      </div>
+      <div id="createProbeFields">
+        {{range .Services}}
+        <label>{{.}} probe URL
+          <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.3.135:9005/actuator/info">
+        </label>
+        {{end}}
+        <label>wbo probe URL (details.json)
+          <input type="url" name="probeurl_wbo" placeholder="https://0eu.pos-parkee.local/details.json">
+        </label>
+      </div>
       <button type="submit" class="btn">Create environment</button>
     </form>
+    <p class="hint">Staging / Staging Automation only need a <b>port</b> (curled on the server's configured
+      probe host / automation host). Production-like only needs full <b>probe URLs</b>. The field group
+      that doesn't apply to the chosen category is hidden automatically.</p>
   </section>
 
   <section class="panel">
     <h2>Existing environments</h2>
     <table class="audit">
-      <thead><tr><th>Env</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Action</th></tr></thead>
+      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Action</th></tr></thead>
       <tbody>
         {{range .Envs}}
         {{$env := .}}
         <tr>
           <td><b>{{.Name}}</b></td>
+          <td><span class="tag">{{.Server}}</span></td>
           <td><span class="badge {{.Overall}}">{{.Overall}}</span></td>
-          {{range $.Services}}<td class="hint">{{index $env.ProbeURLs .}}</td>{{end}}
+          {{range $.Services}}
+            <td class="hint">
+              {{if index $env.Ports .}}:{{index $env.Ports .}}{{end}}
+              {{if index $env.ProbeURLs .}}{{index $env.ProbeURLs .}}{{end}}
+            </td>
+          {{end}}
           <td class="hint">{{index .ProbeURLs "wbo"}}</td>
           <td class="actions">
             <details>
               <summary class="btn small">Edit</summary>
               <form method="post" action="/admin/production/update" class="bookform">
                 <input type="hidden" name="name" value="{{.Name}}">
-                {{range $.Services}}
-                <label>{{.}} probe URL
-                  <input type="url" name="probeurl_{{.}}" value="{{index $env.ProbeURLs .}}" placeholder="http://10.20.3.135:9005/actuator/info">
-                </label>
+                {{if eq .Server "production"}}
+                  {{range $.Services}}
+                  <label>{{.}} probe URL
+                    <input type="url" name="probeurl_{{.}}" value="{{index $env.ProbeURLs .}}" placeholder="http://10.20.3.135:9005/actuator/info">
+                  </label>
+                  {{end}}
+                  <label>wbo probe URL
+                    <input type="url" name="probeurl_wbo" value="{{index $env.ProbeURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/details.json">
+                  </label>
+                {{else}}
+                  {{range $.Services}}
+                  <label>{{.}} port
+                    <input type="number" name="port_{{.}}" value="{{index $env.Ports .}}" min="1" max="65535">
+                  </label>
+                  {{end}}
                 {{end}}
-                <label>wbo probe URL
-                  <input type="url" name="probeurl_wbo" value="{{index $env.ProbeURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/details.json">
-                </label>
                 <button type="submit" class="btn small">Save</button>
               </form>
             </details>
             <form method="post" action="/admin/production/delete"
                   onsubmit="return confirm('Delete {{.Name}}? This only works if it has no booking/deployment history.')">
               <input type="hidden" name="name" value="{{.Name}}">
+              <input type="hidden" name="server" value="{{.Server}}">
               <button type="submit" class="btn small danger">Delete</button>
             </form>
           </td>
         </tr>
         {{else}}
-        <tr><td colspan="6" class="empty">No production environments yet. Add one above.</td></tr>
+        <tr><td colspan="99" class="empty">No environments yet. Add one above.</td></tr>
         {{end}}
       </tbody>
     </table>
   </section>
 </main>
+<script>
+(function () {
+  var select = document.getElementById('createServer');
+  var portFields = document.getElementById('createPortFields');
+  var probeFields = document.getElementById('createProbeFields');
+  if (!select) return;
+  function sync() {
+    var isProduction = select.value === 'production';
+    portFields.style.display = isProduction ? 'none' : '';
+    probeFields.style.display = isProduction ? '' : 'none';
+  }
+  select.addEventListener('change', sync);
+  sync();
+})();
+</script>
 </body>
 </html>
