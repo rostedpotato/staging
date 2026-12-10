@@ -41,8 +41,14 @@ func (d *Discoverer) StatusStaging(ctx context.Context, envs []store.Environment
 		dir := filepath.Join(d.cfg.AppRoot, d.cfg.SlotDirPrefix+e.Name)
 		repoDir := filepath.Join(dir, d.cfg.RepoSubdir)
 		branch, commit, commitTime, version := gitInfo(ctx, repoDir)
-		services := d.portServices(e.Ports)
+		services := d.portServices(e.Ports, e.ProbeURLs)
 		for i := range services {
+			// A manually overridden service (checked by URL, not a local
+			// container) has no real container to show a log link for.
+			if services[i].ProbeURL != "" {
+				services[i].noLogs = true
+				continue
+			}
 			services[i].Container = services[i].Name + "-" + e.Name
 		}
 		wbo := newWBOService(wboURLsFor(wboDomains[e.Name], d.cfg.WBOURL, e.Name))

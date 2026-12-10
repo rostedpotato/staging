@@ -18,7 +18,7 @@ func (d *Discoverer) StatusAutomation(ctx context.Context, auto config.Automatio
 	slots := make([]Slot, 0, len(envs))
 	for _, e := range envs {
 		urls := wboURLsFor(nil, auto.WBOURL, e.Name)
-		slot := Slot{Name: e.Name, Desired: e.DesiredState, Services: append(d.portServices(e.Ports), newWBOService(urls))}
+		slot := Slot{Name: e.Name, Desired: e.DesiredState, Services: append(d.portServices(e.Ports, e.ProbeURLs), newWBOService(urls))}
 		for _, raw := range urls {
 			if u, err := url.Parse(raw); err == nil && u.Host != "" {
 				slot.Domains = append(slot.Domains, u.Host)
@@ -34,15 +34,23 @@ func (d *Discoverer) StatusAutomation(ctx context.Context, auto config.Automatio
 	return slots
 }
 
-// portServices makes one down-by-default Service per configured service name,
-// using the port recorded for it by discovery.
-func (d *Discoverer) portServices(ports map[string]int) []Service {
+// portServices makes one down-by-default Service per configured service
+// name. By default it is checked by port on the server's fixed probe host
+// (ports, from docker discovery or a manually entered port - see
+// /admin/production). If overrideURLs has a non-empty entry for that
+// service, it is checked by curling that full URL instead - used for a
+// manually-added env whose host doesn't share the usual probe host (e.g.
+// development-07 living on a different VM/port than the rest of staging).
+func (d *Discoverer) portServices(ports map[string]int, overrideURLs map[string]string) []Service {
 	var out []Service
 	for _, name := range d.cfg.Services {
 		svc := Service{Name: name, Found: true, State: "down", Health: "none"}
-		if p := ports[name]; p > 0 {
-			svc.HostPort = strconv.Itoa(p)
-		} else {
+		switch {
+		case overrideURLs[name] != "":
+			svc.ProbeURL = overrideURLs[name]
+		case ports[name] > 0:
+			svc.HostPort = strconv.Itoa(ports[name])
+		default:
 			svc.Status = "no port found by discovery"
 		}
 		out = append(out, svc)
