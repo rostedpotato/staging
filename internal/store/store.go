@@ -46,6 +46,9 @@ func Open(path string) (*Store, error) {
 	if err := st.ensureColumn("environments", "desired_changed_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, fmt.Errorf("add environments.desired_changed_at: %w", err)
 	}
+	if err := st.ensureColumn("environments", "probe_urls", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return nil, fmt.Errorf("add environments.probe_urls: %w", err)
+	}
 	if err := st.ensureColumn("reservations", "name", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, fmt.Errorf("add reservations.name: %w", err)
 	}

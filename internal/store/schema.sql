@@ -133,6 +133,11 @@ CREATE TABLE IF NOT EXISTS environments (
     -- Existing databases get this column from Open() (ensureColumn).
     desired_state TEXT NOT NULL DEFAULT 'running', -- running | stopped
     desired_changed_at TEXT NOT NULL DEFAULT '',   -- when desired_state last changed
+    -- Health-check URLs for a "production"-server env (see store.ServerProduction):
+    -- JSON {"watersheep":"http://...","fisherman":"http://...","wbo":"https://.../details.json"}.
+    -- Admin-managed via /admin/production (no docker/SSH discovery for these).
+    -- Existing DBs get this column from Open() (ensureColumn).
+    probe_urls TEXT NOT NULL DEFAULT '{}',
     first_seen TEXT NOT NULL,
     last_seen  TEXT NOT NULL,
     updated_at TEXT NOT NULL

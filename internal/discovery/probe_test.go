@@ -383,12 +383,10 @@ func TestProbeServices_RetriesOnceOnTimeout(t *testing.T) {
 	defer srv.Close()
 
 	d := New(config.Discovery{Services: []string{"watersheep"}})
-	slots := d.StatusProduction(context.Background(), config.Production{
-		Slots: []config.ProductionSlot{{
-			Name:      "0eu",
-			ProbeURLs: map[string]string{"watersheep": srv.URL + "/actuator/info"},
-		}},
-	}, []store.Environment{{Name: "0eu", Server: store.ServerProduction, Status: store.EnvActive}})
+	slots := d.StatusProduction(context.Background(), []store.Environment{{
+		Name: "0eu", Server: store.ServerProduction, Status: store.EnvActive,
+		ProbeURLs: map[string]string{"watersheep": srv.URL + "/actuator/info"},
+	}})
 
 	if len(slots) != 1 || slots[0].Overall() != "healthy" {
 		t.Fatalf("expected 0eu healthy after timeout retry, got %+v", slots)
