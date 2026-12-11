@@ -63,7 +63,7 @@ func TestCollabTemplate_PendingShowsApproveRejectToOwnerOnly(t *testing.T) {
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"eng1"}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 
 	ownerPage := bookingsTableHTML(t, body(t, qa, ts.URL+"/bookings"))
@@ -105,7 +105,7 @@ func TestCollabTemplate_ApprovedShowsLeaveToCoOwnerAndRevokeToOwner(t *testing.T
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"eng1"}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -145,7 +145,7 @@ func TestCollabTemplate_SlotFreeAgainAfterLeave(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"eng1"}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})

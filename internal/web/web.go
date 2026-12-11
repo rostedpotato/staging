@@ -375,6 +375,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			name := c.Name
+			if name == "" {
+				name = c.Username
+			}
 			if c.Team != "" {
 				name += " (" + c.Team + ")"
 			}
