@@ -38,14 +38,14 @@
       <label><span>Name <span class="required-mark">*</span></span> <input type="text" name="name" maxlength="120" required></label>
       <label><span>Team <span class="required-mark">*</span></span> <input type="text" name="team" maxlength="120" required></label>
       <label class="wide"><span>Purpose <span class="required-mark">*</span></span> <input type="text" name="purpose" placeholder="e.g. Payment QA" maxlength="200" required></label>
-      <div class="linear-group wide" data-max="{{.MaxLinearLinks}}">
+      <div class="linear-group full" data-max="{{.MaxLinearLinks}}">
         <span class="field-label">Linear links <span class="required-mark">*</span></span>
         <div class="linear-inputs">
           <div class="linear-input-row">
             <input type="url" name="linearUrl" placeholder="https://linear.app/team/issue/ABC-123" maxlength="500" required>
+            <button type="button" class="btn small add-linear-btn">+ Add Linear link</button>
           </div>
         </div>
-        <button type="button" class="btn small add-linear-btn">+ Add Linear link</button>
       </div>
       <div class="calwrap">
         <div class="cal-label">Dates <span class="required-mark">*</span></div>
@@ -399,9 +399,9 @@
                     <div class="linear-inputs">
                       <div class="linear-input-row">
                         <input type="url" name="linearUrl" placeholder="Linear link" maxlength="500" required>
+                        <button type="button" class="btn small add-linear-btn" title="Add another Linear link">+ Link</button>
                       </div>
                     </div>
-                    <button type="button" class="btn small add-linear-btn" title="Add another Linear link">+ Link</button>
                   </div>
                   <button class="btn small" type="submit">Request to join</button>
                 </form>
