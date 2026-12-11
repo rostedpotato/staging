@@ -269,3 +269,128 @@ func TestDashboard_LinearDropdownShowsOwnerAndCoOwners(t *testing.T) {
 		t.Fatalf("co-owner's name missing from dashboard dropdown: %s", page)
 	}
 }
+
+func TestBookingCreate_MultipleLinearURLs(t *testing.T) {
+	ts, st := newTestServer(t, "ho")
+	u := provisionAndLogin(t, ts, st, "qa", store.RoleEngineering)
+
+	// Booking form renders the "+ Add Linear link" button.
+	formPage := body(t, u, ts.URL+"/bookings")
+	if !strings.Contains(formPage, "add-linear-btn") || !strings.Contains(formPage, "+ Add Linear link") {
+		t.Fatalf("booking form missing add-linear button")
+	}
+
+	// Submitting 2 valid links + 1 blank extra input + 1 duplicate succeeds,
+	// stores both unique links, and ignores the blank/duplicate.
+	r := post(t, u, ts.URL+"/bookings/create", url.Values{
+		"slot":      {"ho"},
+		"name":      {"Brian"},
+		"team":      {"QA"},
+		"startDate": {day(1)},
+		"purpose":   {"regression"},
+		"linearUrl": {
+			"https://linear.app/parkee/issue/ABC-123/first",
+			"",
+			"https://linear.app/parkee/issue/DEF-456/second",
+			"https://linear.app/parkee/issue/ABC-123/first",
+		},
+	})
+	loc := r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "notice=") {
+		t.Fatalf("multi-Linear booking should succeed, got %s", loc)
+	}
+
+	active, _ := st.ListActive()
+	if len(active) != 1 {
+		t.Fatalf("expected 1 booking, got %d", len(active))
+	}
+	links := active[0].LinearLinks()
+	if len(links) != 2 || links[0] != "https://linear.app/parkee/issue/ABC-123/first" || links[1] != "https://linear.app/parkee/issue/DEF-456/second" {
+		t.Fatalf("stored LinearLinks = %v", links)
+	}
+
+	// Both issue keys show up in the bookings table.
+	bookingsPage := body(t, u, ts.URL+"/bookings")
+	if !strings.Contains(bookingsPage, "ABC-123") || !strings.Contains(bookingsPage, "DEF-456") {
+		t.Fatalf("expected both issue keys on /bookings table:\n%s", bookingsPage)
+	}
+
+	// Invalid 2nd link rejects the whole booking.
+	r = post(t, u, ts.URL+"/bookings/create", url.Values{
+		"slot":      {"ho"},
+		"name":      {"Brian"},
+		"team":      {"QA"},
+		"startDate": {day(5)},
+		"purpose":   {"regression"},
+		"linearUrl": {"https://linear.app/parkee/issue/ABC-123", "https://evil.example.com/nope"},
+	})
+	loc = r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("invalid 2nd Linear URL should be rejected, got %s", loc)
+	}
+
+	// Exceeding maxLinearLinksPerUser (10) is rejected.
+	var tooMany []string
+	for i := 0; i < maxLinearLinksPerUser+1; i++ {
+		tooMany = append(tooMany, "https://linear.app/parkee/issue/CAP-"+itoa(int64(i+1)))
+	}
+	r = post(t, u, ts.URL+"/bookings/create", url.Values{
+		"slot":      {"ho"},
+		"name":      {"Brian"},
+		"team":      {"QA"},
+		"startDate": {day(6)},
+		"purpose":   {"regression"},
+		"linearUrl": tooMany,
+	})
+	loc = r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("exceeding max Linear links should be rejected, got %s", loc)
+	}
+}
+
+func TestDashboard_LinearDropdownShowsMultipleLinksPerUser(t *testing.T) {
+	srv, ts, st := newTestServerFull(t, nil, "ho")
+	owner := provisionAndLogin(t, ts, st, "qa1", store.RoleEngineering)
+	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
+
+	r := post(t, owner, ts.URL+"/bookings/create", url.Values{
+		"slot": {"ho"}, "name": {"QA One"}, "team": {"team-qa"}, "startDate": {day(0)}, "purpose": {"testing"},
+		"linearUrl": {
+			"https://linear.app/parkee/issue/QA-101/task-one",
+			"https://linear.app/parkee/issue/QA-102/task-two",
+		},
+	})
+	r.Body.Close()
+	active, _ := st.ListActive()
+	resID := active[0].ID
+
+	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
+		"id":   {itoa(resID)},
+		"team": {"team-eng"},
+		"linearUrl": {
+			"https://linear.app/parkee/issue/ENG-201/backend",
+			"https://linear.app/parkee/issue/ENG-202/fix",
+		},
+	})
+	r.Body.Close()
+	c := collabFor(t, st, resID, "eng1")
+	r = post(t, owner, ts.URL+"/bookings/collab/decide", url.Values{"id": {itoa(c.ID)}, "decision": {"approve"}})
+	r.Body.Close()
+
+	srv.refreshStatus(context.Background())
+	page := body(t, owner, ts.URL+"/")
+	for _, want := range []string{
+		"https://linear.app/parkee/issue/QA-101/task-one",
+		"https://linear.app/parkee/issue/QA-102/task-two",
+		"https://linear.app/parkee/issue/ENG-201/backend",
+		"https://linear.app/parkee/issue/ENG-202/fix",
+		"QA-101 ↗", "QA-102 ↗", "ENG-201 ↗", "ENG-202 ↗",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("dashboard dropdown missing %q:\n%s", want, page)
+		}
+	}
+}

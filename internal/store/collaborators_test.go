@@ -409,3 +409,23 @@ func TestCollaboratorsForReservation_KeepsHistory(t *testing.T) {
 		t.Fatalf("list=%+v err=%v, want 2 historical rows", list, err)
 	}
 }
+
+func TestEncodeParseLinearURLs(t *testing.T) {
+	if got := EncodeLinearURLs(nil); got != "" {
+		t.Fatalf("empty encode = %q", got)
+	}
+	if got := EncodeLinearURLs([]string{"https://linear.app/a/1"}); got != "https://linear.app/a/1" {
+		t.Fatalf("single encode = %q, want verbatim URL", got)
+	}
+	multi := EncodeLinearURLs([]string{"https://linear.app/a/1", "  ", "https://linear.app/a/2"})
+	got := ParseLinearURLs(multi)
+	if len(got) != 2 || got[0] != "https://linear.app/a/1" || got[1] != "https://linear.app/a/2" {
+		t.Fatalf("multi roundtrip = %v", got)
+	}
+	if legacy := ParseLinearURLs("https://linear.app/legacy/1"); len(legacy) != 1 || legacy[0] != "https://linear.app/legacy/1" {
+		t.Fatalf("legacy single-URL parse = %v", legacy)
+	}
+	if empty := ParseLinearURLs(""); len(empty) != 0 {
+		t.Fatalf("empty parse = %v", empty)
+	}
+}

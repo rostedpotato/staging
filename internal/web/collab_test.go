@@ -166,6 +166,45 @@ func TestCollab_RequestWithoutLinearURLRejected(t *testing.T) {
 	}
 }
 
+func TestCollab_RequestMultipleLinearURLs(t *testing.T) {
+	ts, st := newTestServer(t, "dev-01")
+	qa := provisionAndLogin(t, ts, st, "qa1", store.RoleEngineering)
+	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
+	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
+
+	// An invalid 2nd Linear URL must be rejected.
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
+		"id":        {strconv.FormatInt(resID, 10)},
+		"team":      {"team-eng"},
+		"linearUrl": {"https://linear.app/parkee/issue/ENG-1", "https://example.com/bad"},
+	})
+	loc := r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("invalid 2nd co-owner Linear link should be rejected, got %s", loc)
+	}
+
+	// Submitting 2 valid Linear links (plus an empty field) succeeds and stores both.
+	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
+		"id":        {strconv.FormatInt(resID, 10)},
+		"team":      {"team-eng"},
+		"linearUrl": {"https://linear.app/parkee/issue/ENG-1", "", "https://linear.app/parkee/issue/ENG-2"},
+	})
+	loc = r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "notice=") {
+		t.Fatalf("multi-Linear co-owner request should succeed, got %s", loc)
+	}
+	c := collabFor(t, st, resID, "eng1")
+	if c == nil {
+		t.Fatal("collaborator row missing")
+	}
+	got := c.LinearLinks()
+	if len(got) != 2 || got[0] != "https://linear.app/parkee/issue/ENG-1" || got[1] != "https://linear.app/parkee/issue/ENG-2" {
+		t.Fatalf("stored co-owner LinearLinks = %v", got)
+	}
+}
+
 func TestCollab_OnlyOwnerCanDecide(t *testing.T) {
 	ts, st := newTestServer(t, "dev-01")
 	qa := provisionAndLogin(t, ts, st, "qa1", store.RoleEngineering)

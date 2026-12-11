@@ -5,10 +5,13 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
 	"net/http"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -74,6 +77,7 @@ func NewServer(cfg *config.Config, disc *discovery.Discoverer, a *auth.Authentic
 			}
 			return t.Local().Format("2006-01-02")
 		},
+		"linearLabel": linearIssueLabel,
 	}
 	tmpl, err := template.New("").Funcs(funcs).ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
@@ -217,11 +221,25 @@ type slotView struct {
 }
 
 // linearLink is one entry in a slotcard's "Linear" dropdown: a person's
-// display name and the Linear issue URL they attached to their
+// display name and all Linear issue URLs they attached to their
 // booking/co-owner request.
 type linearLink struct {
 	Name string
-	URL  string
+	URLs []string
+}
+
+var linearIssueKeyRe = regexp.MustCompile(`/issue/([A-Za-z0-9][A-Za-z0-9-]*)(?:/|$|\?)`)
+
+// linearIssueLabel formats a Linear URL for compact display (e.g. "DVOS-583"
+// when the URL has /issue/<KEY>, else "Issue" or "Issue #2" when multiple).
+func linearIssueLabel(rawURL string, idx, total int) string {
+	if m := linearIssueKeyRe.FindStringSubmatch(rawURL); len(m) == 2 {
+		return strings.ToUpper(m[1])
+	}
+	if total > 1 {
+		return fmt.Sprintf("Issue #%d", idx+1)
+	}
+	return "Issue"
 }
 
 // StartStatusLoop checks every known env once synchronously (so the first
@@ -351,7 +369,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		if res == nil {
 			return nil
 		}
-		out := []linearLink{{Name: bookingDisplayName(*res), URL: res.LinearURL}}
+		out := []linearLink{{Name: bookingDisplayName(*res), URLs: res.LinearLinks()}}
 		for _, c := range approvedByRes[res.ID] {
 			if c.Status != store.CollabApproved {
 				continue
@@ -360,7 +378,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			if c.Team != "" {
 				name += " (" + c.Team + ")"
 			}
-			out = append(out, linearLink{Name: name, URL: c.LinearURL})
+			out = append(out, linearLink{Name: name, URLs: c.LinearLinks()})
 		}
 		return out
 	}

@@ -180,7 +180,13 @@
     <ul class="linear-list">
       {{range .LinearLinks}}
         <li><span class="linear-name">{{.Name}}</span>
-          {{if .URL}}<a class="linear-link" href="{{.URL}}" target="_blank" rel="noopener">Issue ↗</a>
+          {{if .URLs}}
+            <span class="linear-urls">
+              {{$n := len .URLs}}
+              {{range $i, $u := .URLs}}
+                <a class="linear-link" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i $n}} ↗</a>
+              {{end}}
+            </span>
           {{else}}<span class="hint">no link</span>{{end}}
         </li>
       {{end}}

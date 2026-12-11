@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -36,8 +38,10 @@ type Reservation struct {
 	Name     string
 	Team     string
 	Purpose  string
-	// LinearURL is required for new bookings (see web.validateLinearURL);
-	// bookings made before this field existed may have it blank.
+	// LinearURL stores one or more Linear issue URLs for this booking.
+	// Single-URL bookings store the plain URL directly (legacy and 1-link
+	// format); multi-URL bookings store a JSON string array. Use LinearLinks()
+	// to read the list uniformly.
 	LinearURL  string
 	Start      time.Time
 	End        time.Time
@@ -64,6 +68,52 @@ func (r Reservation) EffectiveEnd() time.Time {
 
 // CreatedTime is when the booking was made.
 func (r Reservation) CreatedTime() time.Time { return parseTime(r.CreatedAt) }
+
+// LinearLinks returns all Linear issue URLs attached to this booking.
+func (r Reservation) LinearLinks() []string { return ParseLinearURLs(r.LinearURL) }
+
+// EncodeLinearURLs serializes one or more Linear URLs for storage in a
+// linear_url column. A single URL is stored verbatim (compatible with legacy
+// rows and single-link callers); multiple URLs are stored as a JSON array.
+func EncodeLinearURLs(urls []string) string {
+	var clean []string
+	for _, u := range urls {
+		if t := strings.TrimSpace(u); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	switch len(clean) {
+	case 0:
+		return ""
+	case 1:
+		return clean[0]
+	default:
+		b, _ := json.Marshal(clean)
+		return string(b)
+	}
+}
+
+// ParseLinearURLs decodes a stored linear_url column (empty, single URL, or
+// JSON array) into a slice of non-empty URLs.
+func ParseLinearURLs(raw string) []string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if strings.HasPrefix(s, "[") {
+		var list []string
+		if json.Unmarshal([]byte(s), &list) == nil {
+			var out []string
+			for _, u := range list {
+				if t := strings.TrimSpace(u); t != "" {
+					out = append(out, t)
+				}
+			}
+			return out
+		}
+	}
+	return []string{s}
+}
 
 // CreateReservation inserts an active booking after checking for overlap with
 // other active bookings of the same slot. The check + insert run in one
