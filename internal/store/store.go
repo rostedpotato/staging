@@ -55,6 +55,12 @@ func Open(path string) (*Store, error) {
 	if err := st.ensureColumn("reservations", "team", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, fmt.Errorf("add reservations.team: %w", err)
 	}
+	if err := st.ensureColumn("reservations", "linear_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return nil, fmt.Errorf("add reservations.linear_url: %w", err)
+	}
+	if err := st.ensureColumn("reservation_collaborators", "linear_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return nil, fmt.Errorf("add reservation_collaborators.linear_url: %w", err)
+	}
 	// Existing bookings have no separately captured display name. Keep their
 	// historical identity recognizable by showing the stored login username.
 	if _, err := db.Exec(`UPDATE reservations SET name = username WHERE name = ''`); err != nil {

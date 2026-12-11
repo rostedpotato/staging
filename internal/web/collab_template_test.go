@@ -63,7 +63,7 @@ func TestCollabTemplate_PendingShowsApproveRejectToOwnerOnly(t *testing.T) {
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 
 	ownerPage := bookingsTableHTML(t, body(t, qa, ts.URL+"/bookings"))
@@ -83,13 +83,15 @@ func TestCollabTemplate_PendingShowsApproveRejectToOwnerOnly(t *testing.T) {
 		t.Fatalf("requester should see a waiting state: %s", engPage)
 	}
 
-	// A third party sees only that something is pending, no names, no form.
+	// A third party sees that something is pending (without names - that's
+	// owner-only) AND can still request their own slot, since several
+	// distinct co-owners are now allowed on one booking.
 	strangerPage := bookingsTableHTML(t, body(t, stranger, ts.URL+"/bookings"))
-	if strings.Contains(strangerPage, "Request to join") {
-		t.Fatal("stranger must not be offered a request form while one is already pending")
+	if !strings.Contains(strangerPage, "Request to join") {
+		t.Fatalf("stranger should still be offered a request form (multiple co-owners allowed): %s", strangerPage)
 	}
-	if !strings.Contains(strangerPage, "Request pending") {
-		t.Fatalf("stranger should see a generic pending state: %s", strangerPage)
+	if !strings.Contains(strangerPage, "request(s) pending") {
+		t.Fatalf("stranger should see a generic pending-count state: %s", strangerPage)
 	}
 	if strings.Contains(strangerPage, "wants to join") {
 		t.Fatal("stranger must not see who is pending (that's owner-only)")
@@ -103,7 +105,7 @@ func TestCollabTemplate_ApprovedShowsLeaveToCoOwnerAndRevokeToOwner(t *testing.T
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -143,7 +145,7 @@ func TestCollabTemplate_SlotFreeAgainAfterLeave(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -166,7 +168,7 @@ func TestCollabHowto_AlwaysPresentNextToCalendar(t *testing.T) {
 	if !strings.Contains(page, "collab-howto") {
 		t.Fatalf("expected the co-owner how-to note next to the calendar: %s", page)
 	}
-	if !strings.Contains(page, "Add a co-owner") {
+	if !strings.Contains(page, "Add co-owners") {
 		t.Fatal("how-to note heading missing")
 	}
 }

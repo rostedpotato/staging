@@ -12,13 +12,46 @@
     <h1>Audit log</h1>
     {{template "navlinks" .}}
   </div>
+  {{if .Error}}<div class="banner error">{{.Error}}</div>{{end}}
 </header>
 <main>
-  <form method="get" action="/audit" class="searchbar">
-    <input type="text" name="q" value="{{.Query}}" placeholder="Search actor, action, resource, metadata…">
-    <button class="btn small" type="submit">Search</button>
-    {{if .Query}}<a class="navlink" href="/audit">clear</a>{{end}}
-  </form>
+  <section class="panel">
+    <form method="get" action="/audit" class="bookform">
+      <label class="wide">Search
+        <input type="text" name="q" value="{{.Query}}" placeholder="Search actor, action, resource, metadata…">
+      </label>
+      <label>From
+        <input type="date" name="from" value="{{.From}}">
+      </label>
+      <label>To
+        <input type="date" name="to" value="{{.To}}">
+      </label>
+      <fieldset class="svc-check">
+        <legend>Categories (none checked = all, including login/logout noise)</legend>
+        {{range .Categories}}
+        <label class="svc-check-mode">
+          <input type="checkbox" name="cat" value="{{.Key}}" {{if .Checked}}checked{{end}}> {{.Label}}
+        </label>
+        {{end}}
+      </fieldset>
+      <button class="btn small" type="submit">Apply filters</button>
+      {{if or .Query .From .To .Categories}}<a class="navlink" href="/audit">clear</a>{{end}}
+    </form>
+    <p class="hint">Tip: check only "Bookings" to review the booking schedule without login/logout noise.
+      Leave From/To empty to match every entry ever recorded (no date restriction).</p>
+  </section>
+
+  <section class="panel">
+    <h2>Export CSV</h2>
+    <p class="hint">Exports use the filters above (search/category/date range), with <b>no row limit</b> —
+      unlike the table below, which only shows the latest {{if .Truncated}}300 (truncated){{else}}entries{{end}}.</p>
+    <div class="actions">
+      <a class="btn small" href="/audit/export{{if .ExportQuery}}?{{.ExportQuery}}{{end}}">Export filtered as CSV</a>
+      <a class="btn small" href="/audit/export">Export ALL data (no filters)</a>
+    </div>
+  </section>
+
+  {{if .Truncated}}<div class="banner warn">Showing the latest {{len .Entries}} matching entries. Narrow the filters or use Export CSV to get everything.</div>{{end}}
   <table class="audit">
     <thead>
       <tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Resource</th><th>Metadata</th></tr>
@@ -33,7 +66,7 @@
           <td><code>{{.Metadata}}</code></td>
         </tr>
       {{else}}
-        <tr><td colspan="5" class="empty">No audit entries yet.</td></tr>
+        <tr><td colspan="5" class="empty">No audit entries match these filters.</td></tr>
       {{end}}
     </tbody>
   </table>

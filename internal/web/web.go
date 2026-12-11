@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -113,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	// Protected endpoints (login required).
 	mux.Handle("/api/slots", s.auth.RequireUser(http.HandlerFunc(s.handleAPISlots)))
 	mux.Handle("/audit", s.auth.RequireAdmin(http.HandlerFunc(s.handleAudit)))
+	mux.Handle("/audit/export", s.auth.RequireAdmin(http.HandlerFunc(s.handleAuditExport)))
 	mux.Handle("/bookings", s.auth.RequireUser(http.HandlerFunc(s.handleBookings)))
 	mux.Handle("/bookings/create", s.auth.RequireUser(http.HandlerFunc(s.handleBookingCreate)))
 	mux.Handle("/bookings/release", s.auth.RequireUser(http.HandlerFunc(s.handleBookingRelease)))
@@ -209,6 +209,19 @@ type slotView struct {
 	discovery.Slot
 	Booking *store.Reservation
 	Plan    powerPlan
+	// LinearLinks lists every person currently holding this slot (the
+	// booking's owner, plus any approved co-owners) alongside their Linear
+	// issue link, for the dashboard card's "Linear" dropdown. Empty when the
+	// slot has no current booking.
+	LinearLinks []linearLink
+}
+
+// linearLink is one entry in a slotcard's "Linear" dropdown: a person's
+// display name and the Linear issue URL they attached to their
+// booking/co-owner request.
+type linearLink struct {
+	Name string
+	URL  string
 }
 
 // StartStatusLoop checks every known env once synchronously (so the first
@@ -318,17 +331,44 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	active, _ := s.st.ListActive()
 	current := map[string]*store.Reservation{}
 	now := time.Now()
+	var currentIDs []int64
 	for i := range active {
 		res := active[i]
 		if !res.Start.After(now) && res.End.After(now) {
 			r := res
 			current[res.Slot] = &r
+			currentIDs = append(currentIDs, res.ID)
 		}
 	}
+	// Only current (not upcoming) bookings need their co-owners resolved,
+	// since only a current booking's Linear links are shown on a slotcard.
+	// This is a single batch query (CollaboratorsForReservations), not one
+	// call per slot - see its doc comment on why that matters for page load
+	// time once there are many active bookings.
+	approvedByRes, _ := s.st.CollaboratorsForReservations(currentIDs)
+	linearLinksForSlot := func(name string) []linearLink {
+		res := current[name]
+		if res == nil {
+			return nil
+		}
+		out := []linearLink{{Name: bookingDisplayName(*res), URL: res.LinearURL}}
+		for _, c := range approvedByRes[res.ID] {
+			if c.Status != store.CollabApproved {
+				continue
+			}
+			name := c.Name
+			if c.Team != "" {
+				name += " (" + c.Team + ")"
+			}
+			out = append(out, linearLink{Name: name, URL: c.LinearURL})
+		}
+		return out
+	}
+
 	plans := s.powerPlans(now)
 	views := make([]slotView, 0, len(slots))
 	for _, sl := range slots {
-		views = append(views, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name]})
+		views = append(views, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name], LinearLinks: linearLinksForSlot(sl.Name)})
 	}
 
 	// Rolling 7-days-back .. 7-days-forward booking window. The matrix shows
@@ -380,7 +420,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if data.AutomationEnabled = len(autoSlots) > 0; data.AutomationEnabled {
 		autoViews := make([]slotView, 0, len(autoSlots))
 		for _, sl := range autoSlots {
-			autoViews = append(autoViews, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name]})
+			autoViews = append(autoViews, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name], LinearLinks: linearLinksForSlot(sl.Name)})
 		}
 		data.AutomationSlots = autoViews
 		data.AutomationScannedAt = data.ScannedAt
@@ -389,37 +429,13 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if data.ProductionEnabled = len(prodSlots) > 0; data.ProductionEnabled {
 		prodViews := make([]slotView, 0, len(prodSlots))
 		for _, sl := range prodSlots {
-			prodViews = append(prodViews, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name]})
+			prodViews = append(prodViews, slotView{Slot: sl, Booking: current[sl.Name], Plan: plans[sl.Name], LinearLinks: linearLinksForSlot(sl.Name)})
 		}
 		data.ProductionSlots = prodViews
 		data.ProductionScannedAt = data.ScannedAt
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "dashboard.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
-func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	entries, err := s.st.SearchAudit(q, 300)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	u := auth.UserFrom(r.Context())
-	data := struct {
-		Entries  []store.AuditEntry
-		Username string
-		IsAdmin  bool
-		Query    string
-	}{Entries: entries, Query: q}
-	if u != nil {
-		data.Username = u.Username
-		data.IsAdmin = true // route is admin-only
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "audit.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

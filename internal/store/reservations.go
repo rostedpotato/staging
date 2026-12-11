@@ -29,13 +29,16 @@ func (e *ConflictError) Error() string { return ErrConflict.Error() }
 func (e *ConflictError) Unwrap() error { return ErrConflict }
 
 type Reservation struct {
-	ID         int64
-	Slot       string
-	UserID     int64
-	Username   string
-	Name       string
-	Team       string
-	Purpose    string
+	ID       int64
+	Slot     string
+	UserID   int64
+	Username string
+	Name     string
+	Team     string
+	Purpose  string
+	// LinearURL is required for new bookings (see web.validateLinearURL);
+	// bookings made before this field existed may have it blank.
+	LinearURL  string
 	Start      time.Time
 	End        time.Time
 	Status     string
@@ -66,12 +69,14 @@ func (r Reservation) CreatedTime() time.Time { return parseTime(r.CreatedAt) }
 // other active bookings of the same slot. The check + insert run in one
 // transaction so two simultaneous requests cannot both succeed.
 func (s *Store) CreateReservation(slot string, userID int64, username, purpose string, start, end time.Time) (*Reservation, error) {
-	return s.CreateReservationWithDetails(slot, userID, username, username, "", purpose, start, end)
+	return s.CreateReservationWithDetails(slot, userID, username, username, "", purpose, "", start, end)
 }
 
-// CreateReservationWithDetails inserts a booking with the display name and
-// team supplied by the requester after checking for overlap.
-func (s *Store) CreateReservationWithDetails(slot string, userID int64, username, name, team, purpose string, start, end time.Time) (*Reservation, error) {
+// CreateReservationWithDetails inserts a booking with the display name,
+// team, and Linear issue URL supplied by the requester after checking for
+// overlap. linearURL validation (required, must look like a Linear issue
+// link) is the web layer's responsibility; the store only persists it.
+func (s *Store) CreateReservationWithDetails(slot string, userID int64, username, name, team, purpose, linearURL string, start, end time.Time) (*Reservation, error) {
 	if !end.After(start) {
 		return nil, errors.New("end time must be after start time")
 	}
@@ -103,9 +108,9 @@ func (s *Store) CreateReservationWithDetails(slot string, userID int64, username
 	now := nowUTC()
 	res, err := tx.Exec(`
 		INSERT INTO reservations
-			(slot, user_id, username, name, team, purpose, start_time, end_time, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-		slot, userID, username, name, team, purpose,
+			(slot, user_id, username, name, team, purpose, linear_url, start_time, end_time, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+		slot, userID, username, name, team, purpose, linearURL,
 		start.UTC().Format(time.RFC3339), end.UTC().Format(time.RFC3339), now)
 	if err != nil {
 		return nil, err
@@ -116,7 +121,7 @@ func (s *Store) CreateReservationWithDetails(slot string, userID int64, username
 	}
 	return &Reservation{
 		ID: id, Slot: slot, UserID: userID, Username: username, Name: name, Team: team, Purpose: purpose,
-		Start: start, End: end, Status: ResActive, CreatedAt: now,
+		LinearURL: linearURL, Start: start, End: end, Status: ResActive, CreatedAt: now,
 	}, nil
 }
 
@@ -125,7 +130,7 @@ func (s *Store) CreateReservationWithDetails(slot string, userID int64, username
 func (s *Store) ActiveForSlot(slot string) (*Reservation, error) {
 	s.ExpireDue()
 	row := s.db.QueryRow(`
-		SELECT id, slot, user_id, username, name, team, purpose, start_time, end_time, status, created_at, released_at
+		SELECT id, slot, user_id, username, name, team, purpose, linear_url, start_time, end_time, status, created_at, released_at
 		FROM reservations
 		WHERE slot = ? AND status = 'active' AND start_time <= ? AND end_time > ?
 		ORDER BY start_time LIMIT 1`,
@@ -137,7 +142,7 @@ func (s *Store) ActiveForSlot(slot string) (*Reservation, error) {
 func (s *Store) ListActive() ([]Reservation, error) {
 	s.ExpireDue()
 	rows, err := s.db.Query(`
-		SELECT id, slot, user_id, username, name, team, purpose, start_time, end_time, status, created_at, released_at
+		SELECT id, slot, user_id, username, name, team, purpose, linear_url, start_time, end_time, status, created_at, released_at
 		FROM reservations WHERE status = 'active' ORDER BY slot, start_time`)
 	if err != nil {
 		return nil, err
@@ -152,7 +157,7 @@ func (s *Store) ListForUser(userID int64, limit int) ([]Reservation, error) {
 		limit = 50
 	}
 	rows, err := s.db.Query(`
-		SELECT id, slot, user_id, username, name, team, purpose, start_time, end_time, status, created_at, released_at
+		SELECT id, slot, user_id, username, name, team, purpose, linear_url, start_time, end_time, status, created_at, released_at
 		FROM reservations WHERE user_id = ? ORDER BY id DESC LIMIT ?`, userID, limit)
 	if err != nil {
 		return nil, err
@@ -184,7 +189,7 @@ func (s *Store) ListHistory(from, to time.Time, slot, sortKey string) ([]Reserva
 	}
 	args := []any{to.UTC().Format(time.RFC3339), from.UTC().Format(time.RFC3339)}
 	q := `
-		SELECT id, slot, user_id, username, name, team, purpose, start_time, end_time, status, created_at, released_at
+		SELECT id, slot, user_id, username, name, team, purpose, linear_url, start_time, end_time, status, created_at, released_at
 		FROM reservations
 		WHERE start_time < ? AND end_time > ?`
 	if slot != "" {
@@ -202,7 +207,7 @@ func (s *Store) ListHistory(from, to time.Time, slot, sortKey string) ([]Reserva
 
 func (s *Store) ReservationByID(id int64) (*Reservation, error) {
 	row := s.db.QueryRow(`
-		SELECT id, slot, user_id, username, name, team, purpose, start_time, end_time, status, created_at, released_at
+		SELECT id, slot, user_id, username, name, team, purpose, linear_url, start_time, end_time, status, created_at, released_at
 		FROM reservations WHERE id = ?`, id)
 	return scanRes(row)
 }
@@ -255,7 +260,7 @@ func scanRes(row rowScanner) (*Reservation, error) {
 	var r Reservation
 	var start, end string
 	var released sql.NullString
-	err := row.Scan(&r.ID, &r.Slot, &r.UserID, &r.Username, &r.Name, &r.Team, &r.Purpose,
+	err := row.Scan(&r.ID, &r.Slot, &r.UserID, &r.Username, &r.Name, &r.Team, &r.Purpose, &r.LinearURL,
 		&start, &end, &r.Status, &r.CreatedAt, &released)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -276,7 +281,7 @@ func scanResList(rows *sql.Rows) ([]Reservation, error) {
 		var r Reservation
 		var start, end string
 		var released sql.NullString
-		if err := rows.Scan(&r.ID, &r.Slot, &r.UserID, &r.Username, &r.Name, &r.Team, &r.Purpose,
+		if err := rows.Scan(&r.ID, &r.Slot, &r.UserID, &r.Username, &r.Name, &r.Team, &r.Purpose, &r.LinearURL,
 			&start, &end, &r.Status, &r.CreatedAt, &released); err != nil {
 			return nil, err
 		}
