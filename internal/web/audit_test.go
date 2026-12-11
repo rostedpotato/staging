@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"parkee/staging-platform/internal/store"
 )
@@ -57,4 +58,141 @@ func TestAudit_Search(t *testing.T) {
 	if strings.Contains(page, "SET_ROLE") || strings.Contains(page, "LOGIN") {
 		t.Fatal("non-matching query should return no audit rows")
 	}
+}
+
+// TestAudit_CategoryFilter checks that checking "Bookings" hides login/logout
+// noise, and that checking "Login/Logout" shows only session entries.
+func TestAudit_CategoryFilter(t *testing.T) {
+	ts, st := newTestServer(t, "dev-04")
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	// Generate a RESERVE (resource_type=reservation) entry alongside the
+	// LOGIN entries already produced by provisionAndLogin.
+	post(t, admin, ts.URL+"/bookings/create", url.Values{
+		"slot": {"dev-04"}, "name": {"Boss"}, "team": {"QA"}, "purpose": {"test"},
+		"startDate": {"2031-01-01"}, "endDate": {"2031-01-01"}, "linearUrl": {"https://linear.app/x/y-1"}}).Body.Close()
+
+	// Unfiltered: both LOGIN and RESERVE show up.
+	page := body(t, admin, ts.URL+"/audit")
+	if !strings.Contains(page, "LOGIN") || !strings.Contains(page, "RESERVE") {
+		t.Fatal("unfiltered audit should show both LOGIN and RESERVE")
+	}
+
+	// cat=booking: RESERVE shown, LOGIN hidden.
+	page = body(t, admin, ts.URL+"/audit?cat=booking")
+	if !strings.Contains(page, "RESERVE") {
+		t.Fatal("cat=booking should show RESERVE")
+	}
+	if strings.Contains(page, ">LOGIN<") {
+		t.Fatal("cat=booking must exclude LOGIN noise")
+	}
+
+	// cat=session: LOGIN shown, RESERVE hidden.
+	page = body(t, admin, ts.URL+"/audit?cat=session")
+	if !strings.Contains(page, "LOGIN") {
+		t.Fatal("cat=session should show LOGIN")
+	}
+	if strings.Contains(page, "RESERVE") {
+		t.Fatal("cat=session must exclude RESERVE")
+	}
+}
+
+// TestAudit_DateRangeFilter checks the From/To date filter narrows results,
+// and that a malformed date is rejected instead of silently ignored.
+func TestAudit_DateRangeFilter(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	future := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
+	page := body(t, admin, ts.URL+"/audit?from="+future)
+	if strings.Contains(page, "LOGIN") {
+		t.Fatal("from=far future should exclude today's LOGIN entry")
+	}
+
+	past := time.Now().AddDate(-1, 0, 0).Format("2006-01-02")
+	page = body(t, admin, ts.URL+"/audit?from="+past)
+	if !strings.Contains(page, "LOGIN") {
+		t.Fatal("from=far past should still include today's LOGIN entry")
+	}
+
+	resp, _ := admin.Get(ts.URL + "/audit?from=not-a-date")
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed from date: want 400, got %d", resp.StatusCode)
+	}
+	if !strings.Contains(body, "invalid") {
+		t.Fatalf("expected an error message about the invalid date, got: %s", body)
+	}
+}
+
+// TestAuditExport_RBAC checks only admins can export, and CSV export is
+// disallowed for non-admins just like the page itself.
+func TestAuditExport_RBAC(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	r, _ := admin.Get(ts.URL + "/audit/export")
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("admin /audit/export: want 200, got %d", r.StatusCode)
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Fatalf("Content-Type = %q, want text/csv", ct)
+	}
+	r.Body.Close()
+
+	r, _ = eng.Get(ts.URL + "/audit/export")
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("eng /audit/export: want 403, got %d", r.StatusCode)
+	}
+	r.Body.Close()
+}
+
+// TestAuditExport_AllDataAndFiltered checks exporting with no filter returns
+// every row (unlimited, unlike the 300-row page cap), and that exporting with
+// cat=booking only includes reservation rows.
+func TestAuditExport_AllDataAndFiltered(t *testing.T) {
+	ts, st := newTestServer(t, "dev-04")
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	post(t, admin, ts.URL+"/bookings/create", url.Values{
+		"slot": {"dev-04"}, "name": {"Boss"}, "team": {"QA"}, "purpose": {"test"},
+		"startDate": {"2031-02-01"}, "endDate": {"2031-02-01"}, "linearUrl": {"https://linear.app/x/y-1"}}).Body.Close()
+
+	resp, err := admin.Get(ts.URL + "/audit/export")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvBody := readBody(t, resp)
+	if !strings.HasPrefix(csvBody, "id,time_utc,actor,action,resource_type,resource_id,metadata") {
+		t.Fatalf("unexpected CSV header: %s", firstLine(csvBody))
+	}
+	if !strings.Contains(csvBody, "RESERVE") || !strings.Contains(csvBody, "LOGIN") {
+		t.Fatal("unfiltered export should include both RESERVE and LOGIN")
+	}
+
+	resp, err = admin.Get(ts.URL + "/audit/export?cat=booking")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvBody = readBody(t, resp)
+	if !strings.Contains(csvBody, "RESERVE") {
+		t.Fatal("filtered export should include RESERVE")
+	}
+	if strings.Contains(csvBody, "LOGIN") {
+		t.Fatal("cat=booking export must exclude LOGIN noise")
+	}
+
+	// The export itself is audited.
+	page := body(t, admin, ts.URL+"/audit?q=EXPORT_AUDIT_CSV")
+	if !strings.Contains(page, "EXPORT_AUDIT_CSV") {
+		t.Fatal("the export action itself should be audited")
+	}
+}
+
+func firstLine(s string) string {
+	if i := strings.Index(s, "\n"); i >= 0 {
+		return s[:i]
+	}
+	return s
 }

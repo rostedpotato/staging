@@ -3,11 +3,13 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
-// Collaborator statuses. Only one pending/approved row may exist per
-// reservation at a time (enforced transactionally in RequestCollaborator);
+// Collaborator statuses. Up to maxCollaboratorsPerReservation pending/approved
+// rows may exist per reservation at a time (enforced transactionally in
+// RequestCollaborator);
 // rejected/revoked rows are kept as history and never reused.
 const (
 	CollabPending  = "pending"
@@ -16,9 +18,18 @@ const (
 	CollabRevoked  = "revoked"
 )
 
-// ErrCollabExists is returned when a reservation already has an active
-// (pending or approved) co-owner request.
-var ErrCollabExists = errors.New("this booking already has an active co-owner request")
+// MaxCollaboratorsPerReservation caps how many pending+approved co-owners one
+// booking may have at once, so an otherwise-unbounded "request to join" can't
+// be used to pile up unlimited access to a single slot.
+const MaxCollaboratorsPerReservation = 10
+
+// ErrCollabExists is returned when a user already has an active (pending or
+// approved) co-owner request of their own on a reservation.
+var ErrCollabExists = errors.New("you already have an active co-owner request on this booking")
+
+// ErrCollabFull is returned when a reservation already has
+// maxCollaboratorsPerReservation active (pending or approved) co-owners.
+var ErrCollabFull = fmt.Errorf("this booking already has the maximum of %d co-owners", MaxCollaboratorsPerReservation)
 
 // ErrCollabIsOwner is returned when the owner tries to request co-ownership
 // of their own booking.
@@ -35,18 +46,23 @@ type Collaborator struct {
 	Username      string
 	Name          string
 	Team          string
-	Status        string
-	RequestedAt   string
-	DecidedAt     time.Time // zero if not yet decided
-	DecidedBy     sql.NullInt64
+	// LinearURL is required for new co-owner requests (see
+	// web.validateLinearURL); requests made before this field existed may
+	// have it blank.
+	LinearURL   string
+	Status      string
+	RequestedAt string
+	DecidedAt   time.Time // zero if not yet decided
+	DecidedBy   sql.NullInt64
 }
 
 // RequestCollaborator records a request to co-own reservationID. Fails with
-// ErrCollabIsOwner if the requester is the booking's owner, or
-// ErrCollabExists if the booking already has a pending/approved co-owner.
-// The existence check and the insert run in one transaction so two
-// simultaneous requests cannot both succeed.
-func (s *Store) RequestCollaborator(reservationID, userID int64, username, name, team string) (*Collaborator, error) {
+// ErrCollabIsOwner if the requester is the booking's owner, ErrCollabExists
+// if the requester already has their own active request on it, or
+// ErrCollabFull if the booking already has maxCollaboratorsPerReservation
+// active co-owners. The existence/count check and the insert run in one
+// transaction so two simultaneous requests cannot both slip past the cap.
+func (s *Store) RequestCollaborator(reservationID, userID int64, username, name, team, linearURL string) (*Collaborator, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -70,11 +86,11 @@ func (s *Store) RequestCollaborator(reservationID, userID int64, username, name,
 		return nil, ErrCollabIsOwner
 	}
 
-	var exists int
+	var mine int
 	err = tx.QueryRow(`
 		SELECT 1 FROM reservation_collaborators
-		WHERE reservation_id = ? AND status IN ('pending','approved') LIMIT 1`,
-		reservationID).Scan(&exists)
+		WHERE reservation_id = ? AND user_id = ? AND status IN ('pending','approved') LIMIT 1`,
+		reservationID, userID).Scan(&mine)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -82,12 +98,23 @@ func (s *Store) RequestCollaborator(reservationID, userID int64, username, name,
 		return nil, ErrCollabExists
 	}
 
+	var activeCount int
+	if err := tx.QueryRow(`
+		SELECT COUNT(*) FROM reservation_collaborators
+		WHERE reservation_id = ? AND status IN ('pending','approved')`,
+		reservationID).Scan(&activeCount); err != nil {
+		return nil, err
+	}
+	if activeCount >= MaxCollaboratorsPerReservation {
+		return nil, ErrCollabFull
+	}
+
 	now := nowUTC()
 	res, err := tx.Exec(`
 		INSERT INTO reservation_collaborators
-			(reservation_id, user_id, username, name, team, status, requested_at)
-		VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
-		reservationID, userID, username, name, team, now)
+			(reservation_id, user_id, username, name, team, linear_url, status, requested_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
+		reservationID, userID, username, name, team, linearURL, now)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +124,7 @@ func (s *Store) RequestCollaborator(reservationID, userID int64, username, name,
 	}
 	return &Collaborator{
 		ID: id, ReservationID: reservationID, UserID: userID, Username: username,
-		Name: name, Team: team, Status: CollabPending, RequestedAt: now,
+		Name: name, Team: team, LinearURL: linearURL, Status: CollabPending, RequestedAt: now,
 	}, nil
 }
 
@@ -154,7 +181,7 @@ func (s *Store) RevokeCollaborator(id int64) error {
 // CollaboratorByID fetches one collaborator row, or nil if not found.
 func (s *Store) CollaboratorByID(id int64) (*Collaborator, error) {
 	return scanCollab(s.db.QueryRow(`
-		SELECT id, reservation_id, user_id, username, name, team, status, requested_at, decided_at, decided_by
+		SELECT id, reservation_id, user_id, username, name, team, linear_url, status, requested_at, decided_at, decided_by
 		FROM reservation_collaborators WHERE id = ?`, id))
 }
 
@@ -162,7 +189,7 @@ func (s *Store) CollaboratorByID(id int64) (*Collaborator, error) {
 // a reservation, most recent first.
 func (s *Store) CollaboratorsForReservation(reservationID int64) ([]Collaborator, error) {
 	rows, err := s.db.Query(`
-		SELECT id, reservation_id, user_id, username, name, team, status, requested_at, decided_at, decided_by
+		SELECT id, reservation_id, user_id, username, name, team, linear_url, status, requested_at, decided_at, decided_by
 		FROM reservation_collaborators WHERE reservation_id = ? ORDER BY id DESC`, reservationID)
 	if err != nil {
 		return nil, err
@@ -184,7 +211,7 @@ func (s *Store) CollaboratorsForReservations(reservationIDs []int64) (map[int64]
 	if len(reservationIDs) == 0 {
 		return out, nil
 	}
-	q := `SELECT id, reservation_id, user_id, username, name, team, status, requested_at, decided_at, decided_by
+	q := `SELECT id, reservation_id, user_id, username, name, team, linear_url, status, requested_at, decided_at, decided_by
 	      FROM reservation_collaborators
 	      WHERE status IN ('pending','approved') AND reservation_id IN (?` +
 		repeatPlaceholders(len(reservationIDs)-1) + `)`
@@ -211,7 +238,7 @@ func (s *Store) CollaboratorsForReservations(reservationIDs []int64) (map[int64]
 // reservation owner) needs to decide on.
 func (s *Store) PendingRequestsForOwner(ownerUserID int64) ([]Collaborator, error) {
 	rows, err := s.db.Query(`
-		SELECT rc.id, rc.reservation_id, rc.user_id, rc.username, rc.name, rc.team,
+		SELECT rc.id, rc.reservation_id, rc.user_id, rc.username, rc.name, rc.team, rc.linear_url,
 		       rc.status, rc.requested_at, rc.decided_at, rc.decided_by
 		FROM reservation_collaborators rc
 		JOIN reservations r ON r.id = rc.reservation_id
@@ -228,7 +255,7 @@ func (s *Store) PendingRequestsForOwner(ownerUserID int64) ([]Collaborator, erro
 // on a reservation, or nil.
 func (s *Store) MyCollaboratorRequest(reservationID, userID int64) (*Collaborator, error) {
 	return scanCollab(s.db.QueryRow(`
-		SELECT id, reservation_id, user_id, username, name, team, status, requested_at, decided_at, decided_by
+		SELECT id, reservation_id, user_id, username, name, team, linear_url, status, requested_at, decided_at, decided_by
 		FROM reservation_collaborators
 		WHERE reservation_id = ? AND user_id = ? AND status IN ('pending','approved')
 		LIMIT 1`, reservationID, userID))
@@ -271,7 +298,7 @@ func repeatPlaceholders(n int) string {
 func scanCollab(row rowScanner) (*Collaborator, error) {
 	var c Collaborator
 	var decidedAt sql.NullString
-	err := row.Scan(&c.ID, &c.ReservationID, &c.UserID, &c.Username, &c.Name, &c.Team,
+	err := row.Scan(&c.ID, &c.ReservationID, &c.UserID, &c.Username, &c.Name, &c.Team, &c.LinearURL,
 		&c.Status, &c.RequestedAt, &decidedAt, &c.DecidedBy)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -290,7 +317,7 @@ func scanCollabList(rows *sql.Rows) ([]Collaborator, error) {
 	for rows.Next() {
 		var c Collaborator
 		var decidedAt sql.NullString
-		if err := rows.Scan(&c.ID, &c.ReservationID, &c.UserID, &c.Username, &c.Name, &c.Team,
+		if err := rows.Scan(&c.ID, &c.ReservationID, &c.UserID, &c.Username, &c.Name, &c.Team, &c.LinearURL,
 			&c.Status, &c.RequestedAt, &decidedAt, &c.DecidedBy); err != nil {
 			return nil, err
 		}

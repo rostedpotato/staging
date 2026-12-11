@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -13,7 +14,7 @@ func bookSlot(t *testing.T, st *Store, slot, username string, start, end time.Ti
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := st.CreateReservationWithDetails(slot, u.ID, u.Username, u.Username, "team-x", "testing", start, end)
+	res, err := st.CreateReservationWithDetails(slot, u.ID, u.Username, u.Username, "team-x", "testing", "https://linear.app/x/y-1", start, end)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func TestRequestCollaborator_HappyPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,25 +60,75 @@ func TestRequestCollaborator_OwnerCannotRequestOwnBooking(t *testing.T) {
 	now := time.Now()
 	owner, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
 
-	_, err := st.RequestCollaborator(res.ID, owner.ID, owner.Username, owner.Name, "team-x")
+	_, err := st.RequestCollaborator(res.ID, owner.ID, owner.Username, owner.Name, "team-x", "https://linear.app/x/y-1")
 	if !errors.Is(err, ErrCollabIsOwner) {
 		t.Fatalf("got %v, want ErrCollabIsOwner", err)
 	}
 }
 
-func TestRequestCollaborator_OnlyOneActiveAtATime(t *testing.T) {
+// TestRequestCollaborator_MultipleActiveAllowed checks the current behavior:
+// several different users may each have their own active (pending/approved)
+// co-owner request on the same booking at once, up to
+// MaxCollaboratorsPerReservation. (Prior to the multi-co-owner change, a
+// second user's request was rejected while any one request was pending; now
+// only a given USER's own second request is rejected - see
+// TestRequestCollaborator_SameUserCannotDoubleRequest - and the booking-wide
+// cap is MaxCollaboratorsPerReservation, see TestRequestCollaborator_MaxCap.)
+func TestRequestCollaborator_MultipleActiveAllowed(t *testing.T) {
 	st := newTestStore(t)
 	now := time.Now()
 	_, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
 	eng1, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
 	eng2, _ := st.CreateUser("eng2", "Eng Two", RoleEngineering, "TempPass123!")
 
-	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t"); err != nil {
+	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1"); err != nil {
 		t.Fatal(err)
 	}
-	// Second request while the first is still pending must be rejected.
-	if _, err := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t"); !errors.Is(err, ErrCollabExists) {
-		t.Fatalf("got %v, want ErrCollabExists", err)
+	// A different user's request while the first is still pending is allowed.
+	if _, err := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t", "https://linear.app/x/y-1"); err != nil {
+		t.Fatalf("second user's request should be allowed, got %v", err)
+	}
+}
+
+// TestRequestCollaborator_SameUserCannotDoubleRequest checks a single user
+// cannot hold two active requests on the same booking at once.
+func TestRequestCollaborator_SameUserCannotDoubleRequest(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+	_, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
+	eng1, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
+
+	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1"); !errors.Is(err, ErrCollabExists) {
+		t.Fatalf("got %v, want ErrCollabExists for a second request from the same user", err)
+	}
+}
+
+// TestRequestCollaborator_MaxCap checks the booking-wide cap
+// (MaxCollaboratorsPerReservation) is enforced once enough distinct users
+// have an active request.
+func TestRequestCollaborator_MaxCap(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+	_, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
+	for i := 0; i < MaxCollaboratorsPerReservation; i++ {
+		username := fmt.Sprintf("cap-user-%d", i)
+		u, err := st.CreateUser(username, username, RoleEngineering, "TempPass123!")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.RequestCollaborator(res.ID, u.ID, u.Username, u.Name, "t", "https://linear.app/x/y-1"); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	one, err := st.CreateUser("overflow", "Overflow", RoleEngineering, "TempPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RequestCollaborator(res.ID, one.ID, one.Username, one.Name, "t", "https://linear.app/x/y-1"); !errors.Is(err, ErrCollabFull) {
+		t.Fatalf("got %v, want ErrCollabFull once the cap is reached", err)
 	}
 }
 
@@ -88,33 +139,35 @@ func TestRequestCollaborator_NewRequestAllowedAfterPreviousGone(t *testing.T) {
 	eng1, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
 	eng2, _ := st.CreateUser("eng2", "Eng Two", RoleEngineering, "TempPass123!")
 
-	c1, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t")
+	c1, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DecideCollaborator(c1.ID, false, res.UserID); err != nil { // rejected
 		t.Fatal(err)
 	}
-	// Rejected is no longer "active"; a new request must be allowed.
-	if _, err := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t"); err != nil {
+	// Rejected is no longer "active"; a new request from the same user must
+	// be allowed again.
+	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1"); err != nil {
 		t.Fatalf("new request after rejection: %v", err)
 	}
 
-	// Approve eng2, then have them leave (revoke); a third request must open up.
-	c2, err := st.MyCollaboratorRequest(res.ID, eng2.ID)
-	if err != nil || c2 == nil {
-		t.Fatalf("expected pending request for eng2: %v", err)
+	// Approve eng2 too (a second, distinct co-owner), then have them leave
+	// (revoke); a new request from eng2 must then be allowed again.
+	c2, err := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t", "https://linear.app/x/y-1")
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := st.DecideCollaborator(c2.ID, true, res.UserID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t"); !errors.Is(err, ErrCollabExists) {
-		t.Fatalf("got %v, want ErrCollabExists while eng2 approved", err)
+	if _, err := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t", "https://linear.app/x/y-1"); !errors.Is(err, ErrCollabExists) {
+		t.Fatalf("got %v, want ErrCollabExists for eng2's own second request while already approved", err)
 	}
 	if err := st.RevokeCollaborator(c2.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t"); err != nil {
+	if _, err := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t", "https://linear.app/x/y-1"); err != nil {
 		t.Fatalf("new request after revoke: %v", err)
 	}
 }
@@ -128,7 +181,7 @@ func TestRequestCollaborator_InactiveReservationRejected(t *testing.T) {
 	if err := st.Release(res.ID, ResReleased); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t"); err == nil {
+	if _, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1"); err == nil {
 		t.Fatal("expected error requesting co-ownership of a released booking")
 	}
 }
@@ -138,7 +191,7 @@ func TestDecideCollaborator_OnlyPendingCanBeDecided(t *testing.T) {
 	now := time.Now()
 	_, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
 	eng, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +212,7 @@ func TestRevokeCollaborator_OnlyApprovedCanBeRevoked(t *testing.T) {
 	now := time.Now()
 	_, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
 	eng, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +240,7 @@ func TestIsHolder_InactiveReservationHasNoHolders(t *testing.T) {
 	now := time.Now()
 	owner, res := bookSlot(t, st, "dev-01", "qa1", now, now.Add(24*time.Hour))
 	eng, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +281,7 @@ func TestPendingRequestsForOwner(t *testing.T) {
 	if list, err := st.PendingRequestsForOwner(owner.ID); err != nil || len(list) != 0 {
 		t.Fatalf("list=%v err=%v, want empty", list, err)
 	}
-	if _, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t"); err != nil {
+	if _, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1"); err != nil {
 		t.Fatal(err)
 	}
 	list, err := st.PendingRequestsForOwner(owner.ID)
@@ -244,7 +297,7 @@ func TestCollaboratorsForReservations_ApprovedOnly(t *testing.T) {
 	_, res2 := bookSlot(t, st, "dev-02", "qa2", now, now.Add(24*time.Hour))
 	eng, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
 
-	c, err := st.RequestCollaborator(res1.ID, eng.ID, eng.Username, eng.Name, "t")
+	c, err := st.RequestCollaborator(res1.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,11 +339,11 @@ func TestCollaboratorsForReservations_PendingIncluded_HistoryExcluded(t *testing
 	eng3, _ := st.CreateUser("eng3", "Eng Three", RoleEngineering, "TempPass123!")
 
 	// res1: pending request (never decided).
-	if _, err := st.RequestCollaborator(res1.ID, eng1.ID, eng1.Username, eng1.Name, "t"); err != nil {
+	if _, err := st.RequestCollaborator(res1.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1"); err != nil {
 		t.Fatal(err)
 	}
 	// res2: rejected request (history, must be excluded).
-	c2, err := st.RequestCollaborator(res2.ID, eng2.ID, eng2.Username, eng2.Name, "t")
+	c2, err := st.RequestCollaborator(res2.ID, eng2.ID, eng2.Username, eng2.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +351,7 @@ func TestCollaboratorsForReservations_PendingIncluded_HistoryExcluded(t *testing
 		t.Fatal(err)
 	}
 	// res3: approved then revoked (history, must be excluded).
-	c3, err := st.RequestCollaborator(res3.ID, eng3.ID, eng3.Username, eng3.Name, "t")
+	c3, err := st.RequestCollaborator(res3.ID, eng3.ID, eng3.Username, eng3.Name, "t", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +383,7 @@ func TestMyCollaboratorRequest(t *testing.T) {
 	if c, err := st.MyCollaboratorRequest(res.ID, eng.ID); err != nil || c != nil {
 		t.Fatalf("c=%v err=%v, want nil", c, err)
 	}
-	if _, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t"); err != nil {
+	if _, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "t", "https://linear.app/x/y-1"); err != nil {
 		t.Fatal(err)
 	}
 	c, err := st.MyCollaboratorRequest(res.ID, eng.ID)
@@ -346,9 +399,9 @@ func TestCollaboratorsForReservation_KeepsHistory(t *testing.T) {
 	eng1, _ := st.CreateUser("eng1", "Eng One", RoleEngineering, "TempPass123!")
 	eng2, _ := st.CreateUser("eng2", "Eng Two", RoleEngineering, "TempPass123!")
 
-	c1, _ := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t")
+	c1, _ := st.RequestCollaborator(res.ID, eng1.ID, eng1.Username, eng1.Name, "t", "https://linear.app/x/y-1")
 	_ = st.DecideCollaborator(c1.ID, false, res.UserID)
-	c2, _ := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t")
+	c2, _ := st.RequestCollaborator(res.ID, eng2.ID, eng2.Username, eng2.Name, "t", "https://linear.app/x/y-1")
 	_ = st.DecideCollaborator(c2.ID, true, res.UserID)
 
 	list, err := st.CollaboratorsForReservation(res.ID)

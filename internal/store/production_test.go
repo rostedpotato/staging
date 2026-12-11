@@ -92,7 +92,7 @@ func TestDeleteProductionEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if _, err := st.CreateReservationWithDetails("0eu2", u.ID, u.Username, "A", "Team", "QA",
+	if _, err := st.CreateReservationWithDetails("0eu2", u.ID, u.Username, "A", "Team", "QA", "https://linear.app/x/y-1",
 		now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

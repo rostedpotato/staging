@@ -65,6 +65,19 @@ code { background: #0c0e13; padding: 1px 6px; border-radius: 4px; }
 .domains { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
 .domain { font-size: 12px; color: #8ab4ff; text-decoration: none; background: #0c0e13; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .domain:hover { text-decoration: underline; }
+
+/* "Linear" dropdown on a slotcard: owner + every approved co-owner, each with
+   their own name next to a link to their Linear issue. A plain <details>
+   disclosure (consistent with the Edit forms on /admin/production) rather
+   than a <select>, since each row needs its own clickable link, not just a
+   single value to submit. */
+.linear-dropdown { margin-top: 8px; }
+.linear-dropdown summary { width: 100%; text-align: left; cursor: pointer; }
+.linear-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.linear-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; background: #0c0e13; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.linear-name { color: var(--text); }
+.linear-link { color: #8ab4ff; text-decoration: none; }
+.linear-link:hover { text-decoration: underline; }
 footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
 
 /* top bar + user area */
@@ -121,9 +134,13 @@ fieldset.svc-check legend { padding: 0 4px; font-size: 12px; color: var(--muted)
 fieldset.svc-check input[disabled] { opacity: 0.4; }
 
 /* co-owner request/approve controls inline in the bookings table */
-.collabform { display: flex; gap: 6px; align-items: center; }
+.collabform { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .collabform input[type="text"] { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); font-size: 12px; width: 110px; }
+.collabform input[type="url"] { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); font-size: 12px; width: 150px; }
 .inline-actions { display: inline-block; margin: 0 4px 4px 0; }
+/* one row per co-owner (approved/pending), stacked in the booking table's cell */
+.collab-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.collab-row form { margin: 0; }
 
 /* required-field marker: bright enough to be obvious on a dark background */
 .required-mark { color: #ff6b6b; font-weight: 700; }
@@ -168,7 +185,7 @@ table.matrix td.booked.mine { outline: 2px solid var(--degraded); outline-offset
 .console { background: #0a0c10; border: 1px solid var(--line); border-radius: 8px; padding: 12px; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #cdd3df; }
 
 /* admin tables + search */
-td.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+td.actions, div.actions { display: flex; gap: 6px; flex-wrap: wrap; }
 td.actions form { margin: 0; }
 .searchbar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
 .searchbar input { flex: 1; max-width: 460px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); }

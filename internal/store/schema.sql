@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS reservations (
     name         TEXT NOT NULL DEFAULT '',
     team         TEXT NOT NULL DEFAULT '',
     purpose      TEXT NOT NULL DEFAULT '',
+    linear_url   TEXT NOT NULL DEFAULT '', -- required for new bookings; old rows may be blank
     start_time   TEXT NOT NULL,
     end_time     TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'active', -- active | released | expired | overridden
@@ -55,9 +56,10 @@ CREATE INDEX IF NOT EXISTS idx_res_status ON reservations(status);
 -- Fast lookup for overlap checks on active bookings of a slot.
 CREATE INDEX IF NOT EXISTS idx_res_active ON reservations(slot, status, start_time, end_time);
 
--- A reservation may have at most one active (pending or approved) co-owner at
--- a time; past requests (rejected/revoked) are kept as separate rows for
--- history/audit instead of being overwritten.
+-- A reservation may have several active (pending or approved) co-owners at a
+-- time, up to maxCollaboratorsPerReservation (see collaborators.go); past
+-- requests (rejected/revoked) are kept as separate rows for history/audit
+-- instead of being overwritten.
 CREATE TABLE IF NOT EXISTS reservation_collaborators (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     reservation_id INTEGER NOT NULL REFERENCES reservations(id),
@@ -65,6 +67,7 @@ CREATE TABLE IF NOT EXISTS reservation_collaborators (
     username       TEXT NOT NULL DEFAULT '',
     name           TEXT NOT NULL DEFAULT '',
     team           TEXT NOT NULL DEFAULT '',
+    linear_url     TEXT NOT NULL DEFAULT '', -- required for new requests; old rows may be blank
     status         TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected | revoked
     requested_at   TEXT NOT NULL,
     decided_at     TEXT,

@@ -232,7 +232,7 @@ func TestApprovedCoOwnerCanDeploy(t *testing.T) {
 	engReq := Request{Slot: "dev-11", Service: "ws", RefType: "branch", Ref: "m", UserID: eng.ID, Username: eng.Username}
 
 	// Pending request: not yet a holder.
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestRejectedCoOwnerCannotDeploy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestRevokedCoOwnerBlockedWhenBookingNotRequired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y")
+	c, err := st.RequestCollaborator(res.ID, eng.ID, eng.Username, eng.Name, "team-y", "https://linear.app/x/y-1")
 	if err != nil {
 		t.Fatal(err)
 	}

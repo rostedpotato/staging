@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
@@ -95,7 +96,7 @@ func TestBookingCreate_DateRange(t *testing.T) {
 
 	// 14-day booking.
 	r := post(t, u, ts.URL+"/bookings/create", url.Values{
-		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(1)}, "endDate": {day(14)}, "purpose": {"regression"}})
+		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(1)}, "endDate": {day(14)}, "purpose": {"regression"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=") {
 		t.Fatalf("14-day booking should succeed, redirect=%q", loc)
@@ -109,12 +110,12 @@ func TestBookingCreate_DateRange(t *testing.T) {
 	}
 
 	// Any day inside that range is taken for someone else; the day after is free.
-	r = post(t, other, ts.URL+"/bookings/create", url.Values{"slot": {"ho"}, "name": {"Devi"}, "team": {"QA"}, "startDate": {day(7)}, "purpose": {"smoke"}})
+	r = post(t, other, ts.URL+"/bookings/create", url.Values{"slot": {"ho"}, "name": {"Devi"}, "team": {"QA"}, "startDate": {day(7)}, "purpose": {"smoke"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "already+booked+by+Brian") {
 		t.Fatalf("overlap inside the range must be refused, redirect=%q", loc)
 	}
-	r = post(t, other, ts.URL+"/bookings/create", url.Values{"slot": {"ho"}, "name": {"Devi"}, "team": {"QA"}, "startDate": {day(15)}, "purpose": {"smoke"}})
+	r = post(t, other, ts.URL+"/bookings/create", url.Values{"slot": {"ho"}, "name": {"Devi"}, "team": {"QA"}, "startDate": {day(15)}, "purpose": {"smoke"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=") {
 		t.Fatalf("the day after the range should be free, redirect=%q", loc)
@@ -122,7 +123,7 @@ func TestBookingCreate_DateRange(t *testing.T) {
 
 	// Over the limit is refused with a clear message.
 	r = post(t, u, ts.URL+"/bookings/create", url.Values{
-		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(40)}, "endDate": {day(40 + maxBookingDays)}, "purpose": {"regression"}})
+		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(40)}, "endDate": {day(40 + maxBookingDays)}, "purpose": {"regression"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "at+most+30+days") {
 		t.Fatalf("too-long booking must be refused, redirect=%q", loc)
@@ -142,13 +143,12 @@ func TestBookingCreate_ConflictFallsBackToUsernameWhenNameIsEmpty(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateReservationWithDetails("ho", owner.ID, owner.Username, "", "", "legacy", start, end); err != nil {
+	if _, err := st.CreateReservationWithDetails("ho", owner.ID, owner.Username, "", "", "legacy", "https://linear.app/x/y-1", start, end); err != nil {
 		t.Fatal(err)
 	}
 
 	r := post(t, requester, ts.URL+"/bookings/create", url.Values{
-		"slot": {"ho"}, "name": {"QA User"}, "team": {"QA"}, "startDate": {day(1)}, "purpose": {"smoke"},
-	})
+		"slot": {"ho"}, "name": {"QA User"}, "team": {"QA"}, "startDate": {day(1)}, "purpose": {"smoke"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	if loc := r.Header.Get("Location"); !strings.Contains(loc, "already+booked+by+legacy-owner") {
 		t.Fatalf("empty booking name should fall back to username, redirect=%q", loc)
@@ -163,9 +163,9 @@ func TestBookingPage_SendsBookedDaysPerSlot(t *testing.T) {
 	// A hostile purpose must not be able to break out of the <script> block.
 	evil := `</script><script>alert("x")</script>`
 	r := post(t, owner, ts.URL+"/bookings/create", url.Values{
-		"slot": {"ho"}, "name": {"Budi"}, "team": {"Platform"}, "startDate": {day(2)}, "endDate": {day(4)}, "purpose": {evil}})
+		"slot": {"ho"}, "name": {"Budi"}, "team": {"Platform"}, "startDate": {day(2)}, "endDate": {day(4)}, "purpose": {evil}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
-	r = post(t, owner, ts.URL+"/bookings/create", url.Values{"slot": {"dev-09"}, "name": {"Budi"}, "team": {"Platform"}, "startDate": {day(6)}, "purpose": {"regression"}})
+	r = post(t, owner, ts.URL+"/bookings/create", url.Values{"slot": {"dev-09"}, "name": {"Budi"}, "team": {"Platform"}, "startDate": {day(6)}, "purpose": {"regression"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 
 	page := body(t, viewer, ts.URL+"/bookings")
@@ -191,5 +191,81 @@ func TestBookingPage_SendsBookedDaysPerSlot(t *testing.T) {
 	// An env nobody booked has no entry.
 	if strings.Contains(data, `"0vt":`) {
 		t.Fatal("unbooked env must not appear in the data")
+	}
+}
+
+// TestBookingCreate_RequiresLinearURL checks a booking cannot be created
+// without a Linear issue link, and that the link must look like a real
+// linear.app URL (not just any non-empty text).
+func TestBookingCreate_RequiresLinearURL(t *testing.T) {
+	ts, st := newTestServer(t, "ho")
+	u := provisionAndLogin(t, ts, st, "qa", store.RoleEngineering)
+
+	r := post(t, u, ts.URL+"/bookings/create", url.Values{
+		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(1)}, "purpose": {"regression"}})
+	r.Body.Close()
+	if loc := r.Header.Get("Location"); !strings.Contains(loc, "error=") {
+		t.Fatalf("booking without a Linear link should be rejected, got %s", loc)
+	}
+	if n, _ := st.ListActive(); len(n) != 0 {
+		t.Fatal("no booking should have been created")
+	}
+
+	r = post(t, u, ts.URL+"/bookings/create", url.Values{
+		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(1)}, "purpose": {"regression"},
+		"linearUrl": {"https://example.com/not-linear"}})
+	r.Body.Close()
+	if loc := r.Header.Get("Location"); !strings.Contains(loc, "error=") {
+		t.Fatalf("booking with a non-linear.app link should be rejected, got %s", loc)
+	}
+
+	r = post(t, u, ts.URL+"/bookings/create", url.Values{
+		"slot": {"ho"}, "name": {"Brian"}, "team": {"QA"}, "startDate": {day(1)}, "purpose": {"regression"},
+		"linearUrl": {"https://linear.app/team/issue/ABC-123"}})
+	r.Body.Close()
+	if loc := r.Header.Get("Location"); !strings.Contains(loc, "notice=") {
+		t.Fatalf("booking with a valid Linear link should succeed, got %s", loc)
+	}
+	active, _ := st.ListActive()
+	if len(active) != 1 || active[0].LinearURL != "https://linear.app/team/issue/ABC-123" {
+		t.Fatalf("Linear URL not stored: %+v", active)
+	}
+}
+
+// TestDashboard_LinearDropdownShowsOwnerAndCoOwners checks the dashboard
+// slotcard's Linear dropdown lists the booking owner first, then every
+// approved co-owner, each with their own Linear link.
+func TestDashboard_LinearDropdownShowsOwnerAndCoOwners(t *testing.T) {
+	srv, ts, st := newTestServerFull(t, nil, "ho")
+	owner := provisionAndLogin(t, ts, st, "qa1", store.RoleEngineering)
+	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
+
+	r := post(t, owner, ts.URL+"/bookings/create", url.Values{
+		"slot": {"ho"}, "name": {"QA One"}, "team": {"team-qa"}, "startDate": {day(0)}, "purpose": {"testing"},
+		"linearUrl": {"https://linear.app/x/owner-issue"}})
+	r.Body.Close()
+	active, _ := st.ListActive()
+	if len(active) != 1 {
+		t.Fatalf("expected one active booking, got %d", len(active))
+	}
+	resID := active[0].ID
+
+	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
+		"id": {itoa(resID)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/eng-issue"}})
+	r.Body.Close()
+	c := collabFor(t, st, resID, "eng1")
+	r = post(t, owner, ts.URL+"/bookings/collab/decide", url.Values{"id": {itoa(c.ID)}, "decision": {"approve"}})
+	r.Body.Close()
+
+	srv.refreshStatus(context.Background())
+	page := body(t, owner, ts.URL+"/")
+	if !strings.Contains(page, "https://linear.app/x/owner-issue") {
+		t.Fatalf("owner's Linear link missing from dashboard: %s", page)
+	}
+	if !strings.Contains(page, "https://linear.app/x/eng-issue") {
+		t.Fatalf("co-owner's Linear link missing from dashboard: %s", page)
+	}
+	if !strings.Contains(page, "eng1 (team-eng)") {
+		t.Fatalf("co-owner's name missing from dashboard dropdown: %s", page)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -35,15 +36,16 @@ type bookedRange struct {
 }
 
 type bookingsPage struct {
-	Username        string
-	IsAdmin         bool
-	StagingSlots    []string
-	AutomationSlots []string
-	ProductionSlots []string
-	Active          []store.Reservation
-	Mine            []store.Reservation
-	MaxDays         int
-	Booked          map[string][]bookedRange // slot -> active bookings
+	Username         string
+	IsAdmin          bool
+	StagingSlots     []string
+	AutomationSlots  []string
+	ProductionSlots  []string
+	Active           []store.Reservation
+	Mine             []store.Reservation
+	MaxDays          int
+	MaxCollaborators int
+	Booked           map[string][]bookedRange // slot -> active bookings
 	// Collab, keyed by reservation id, carries the co-ownership state needed
 	// to render the right action (request/approve/reject/leave/revoke) for
 	// the viewing user on that one row.
@@ -53,22 +55,28 @@ type bookingsPage struct {
 }
 
 // collabView is what the bookings page needs to know about one reservation's
-// co-ownership, from the current viewer's point of view.
+// co-ownership, from the current viewer's point of view. A booking may now
+// have several approved co-owners at once (up to
+// store.maxCollaboratorsPerReservation), not just one.
 type collabView struct {
-	// Approved is the active co-owner, if any (status == approved).
-	Approved *store.Collaborator
-	// PendingForOwner is a request the viewer (as the booking's owner) still
-	// needs to approve/reject. Only set when the viewer owns this reservation.
-	PendingForOwner *store.Collaborator
+	// Approved lists every current co-owner (status == approved), in
+	// request order.
+	Approved []store.Collaborator
+	// PendingForOwner lists every request the viewer (as the booking's
+	// owner) still needs to approve/reject. Only populated when the viewer
+	// owns this reservation.
+	PendingForOwner []store.Collaborator
 	// MyRequest is the viewer's own pending request on someone else's
-	// booking, if any.
+	// booking, if any (a user may hold at most one active request per
+	// booking, enforced by store.RequestCollaborator).
 	MyRequest *store.Collaborator
-	// OthersPending is true when some other user's request is pending on
-	// this booking - visible to a third viewer as "a decision is pending",
+	// OthersPendingCount is how many OTHER users' requests are pending on
+	// this booking - visible to a third viewer as "N decision(s) pending",
 	// without exposing who requested it.
-	OthersPending bool
+	OthersPendingCount int
 	// CanRequest is true when the viewer is neither the owner nor already
-	// holding a pending/approved request, and the slot has room for one.
+	// holding their own pending/approved request, and the booking has not
+	// hit maxCollaboratorsPerReservation active co-owners yet.
 	CanRequest bool
 }
 
@@ -95,18 +103,19 @@ func (s *Server) handleBookings(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	s.renderBookings(w, bookingsPage{
-		Username:        u.Username,
-		IsAdmin:         u.IsAdmin(),
-		StagingSlots:    s.envNames(store.ServerStaging),
-		AutomationSlots: s.envNames(store.ServerAutomation),
-		ProductionSlots: s.envNames(store.ServerProduction),
-		Active:          active,
-		Mine:            mine,
-		MaxDays:         maxBookingDays,
-		Booked:          booked,
-		Collab:          s.collabViewsFor(active, u.ID),
-		Notice:          r.URL.Query().Get("notice"),
-		Error:           r.URL.Query().Get("error"),
+		Username:         u.Username,
+		IsAdmin:          u.IsAdmin(),
+		StagingSlots:     s.envNames(store.ServerStaging),
+		AutomationSlots:  s.envNames(store.ServerAutomation),
+		ProductionSlots:  s.envNames(store.ServerProduction),
+		Active:           active,
+		Mine:             mine,
+		MaxDays:          maxBookingDays,
+		MaxCollaborators: store.MaxCollaboratorsPerReservation,
+		Booked:           booked,
+		Collab:           s.collabViewsFor(active, u.ID),
+		Notice:           r.URL.Query().Get("notice"),
+		Error:            r.URL.Query().Get("error"),
 	})
 }
 
@@ -136,29 +145,29 @@ func (s *Server) collabViewsFor(active []store.Reservation, viewerID int64) map[
 	for _, res := range active {
 		list := byRes[res.ID]
 		var v collabView
-		hasActive := false // any pending or approved row at all
+		activeCount := 0 // every pending+approved row, regardless of whose
+		iAlreadyHaveOne := false
 		for i := range list {
 			c := list[i]
+			activeCount++
 			switch c.Status {
 			case store.CollabApproved:
-				hasActive = true
-				v.Approved = &c
+				v.Approved = append(v.Approved, c)
 			case store.CollabPending:
-				hasActive = true
 				if res.UserID == viewerID {
-					v.PendingForOwner = &c
+					v.PendingForOwner = append(v.PendingForOwner, c)
 				} else if c.UserID == viewerID {
-					v.MyRequest = &c
+					cc := c
+					v.MyRequest = &cc
 				} else {
-					v.OthersPending = true
+					v.OthersPendingCount++
 				}
 			}
+			if c.UserID == viewerID {
+				iAlreadyHaveOne = true
+			}
 		}
-		// hasActive already covers "already approved" (viewer or anyone
-		// else) and "already pending" (viewer or anyone else): only one
-		// co-owner slot exists per booking, so any active row blocks a new
-		// request regardless of who it belongs to.
-		v.CanRequest = res.UserID != viewerID && !hasActive
+		v.CanRequest = res.UserID != viewerID && !iAlreadyHaveOne && activeCount < store.MaxCollaboratorsPerReservation
 		out[res.ID] = v
 	}
 	return out
@@ -174,6 +183,7 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	team := strings.TrimSpace(r.FormValue("team"))
 	purpose := strings.TrimSpace(r.FormValue("purpose"))
+	linearURL := strings.TrimSpace(r.FormValue("linearUrl"))
 	if name == "" {
 		redirectBookings(w, r, "", "name is required")
 		return
@@ -190,6 +200,10 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		redirectBookings(w, r, "", "name and team must be at most 120 characters; purpose must be at most 200 characters")
 		return
 	}
+	if err := validateLinearURL(linearURL); err != nil {
+		redirectBookings(w, r, "", err.Error())
+		return
+	}
 	startDate, endDate := r.FormValue("startDate"), r.FormValue("endDate")
 	start, end, err := parseBookingRange(startDate, endDate)
 	if err != nil {
@@ -201,7 +215,7 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.st.CreateReservationWithDetails(slot, u.ID, u.Username, name, team, purpose, start, end)
+	res, err := s.st.CreateReservationWithDetails(slot, u.ID, u.Username, name, team, purpose, linearURL, start, end)
 	if err != nil {
 		var conflict *store.ConflictError
 		if errors.As(err, &conflict) {
@@ -221,7 +235,7 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.Audit(u.ID, u.Username, "RESERVE", "reservation", strconv.FormatInt(res.ID, 10),
-		map[string]any{"slot": slot, "start": start, "end": end, "name": name, "team": team, "purpose": purpose})
+		map[string]any{"slot": slot, "start": start, "end": end, "name": name, "team": team, "purpose": purpose, "linearUrl": linearURL})
 	when := startDate
 	if endDate != "" && endDate != startDate {
 		when += " to " + endDate
@@ -273,6 +287,7 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	team := strings.TrimSpace(r.FormValue("team"))
+	linearURL := strings.TrimSpace(r.FormValue("linearUrl"))
 	if team == "" {
 		redirectBookings(w, r, "", "team is required")
 		return
@@ -281,18 +296,22 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 		redirectBookings(w, r, "", "team must be at most 120 characters")
 		return
 	}
+	if err := validateLinearURL(linearURL); err != nil {
+		redirectBookings(w, r, "", err.Error())
+		return
+	}
 	res, err := s.st.ReservationByID(id)
 	if err != nil || res == nil {
 		redirectBookings(w, r, "", "reservation not found")
 		return
 	}
-	c, err := s.st.RequestCollaborator(res.ID, u.ID, u.Username, u.Name, team)
+	c, err := s.st.RequestCollaborator(res.ID, u.ID, u.Username, u.Name, team, linearURL)
 	if err != nil {
 		redirectBookings(w, r, "", err.Error())
 		return
 	}
 	_ = s.st.Audit(u.ID, u.Username, "REQUEST_COLLAB", "reservation", strconv.FormatInt(res.ID, 10),
-		map[string]any{"slot": res.Slot, "owner": res.Username, "collabID": c.ID})
+		map[string]any{"slot": res.Slot, "owner": res.Username, "collabID": c.ID, "linearUrl": linearURL})
 	redirectBookings(w, r, "Requested to join "+res.Slot+"; waiting for "+bookingDisplayName(*res)+" to approve.", "")
 }
 
@@ -400,6 +419,27 @@ func (s *Server) handleCollabRevoke(w http.ResponseWriter, r *http.Request) {
 	_ = s.st.Audit(u.ID, u.Username, "REVOKE_COLLAB", "reservation", strconv.FormatInt(res.ID, 10),
 		map[string]any{"slot": res.Slot, "revoked": c.Username})
 	redirectBookings(w, r, "Removed "+c.Name+" as co-owner of "+res.Slot+".", "")
+}
+
+// linearURLRe requires a full http(s) URL whose host is (or ends with)
+// linear.app, e.g. https://linear.app/team/issue/ABC-123 or a custom
+// linear.app subdomain. This is deliberately strict (not "any non-empty
+// text") per the requirement that every booking/co-owner request link a real
+// Linear issue.
+var linearURLRe = regexp.MustCompile(`(?i)^https?://([a-z0-9-]+\.)*linear\.app(/|$)`)
+
+// validateLinearURL requires a non-empty, well-formed Linear issue URL.
+func validateLinearURL(raw string) error {
+	if raw == "" {
+		return errors.New("a Linear issue link is required")
+	}
+	if len(raw) > 500 {
+		return errors.New("Linear link is too long")
+	}
+	if !linearURLRe.MatchString(raw) {
+		return errors.New("Linear link must be a linear.app URL, e.g. https://linear.app/team/issue/ABC-123")
+	}
+	return nil
 }
 
 // parseBookingRange reads a start date and an optional end date (YYYY-MM-DD,
