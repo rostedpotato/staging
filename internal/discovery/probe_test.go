@@ -114,6 +114,36 @@ func TestStatusStaging_ManualProbeURLOverride(t *testing.T) {
 	}
 }
 
+func TestStatusStaging_ManualWBOOverride(t *testing.T) {
+	up := upServer(t, "v3.16.0-ws")
+	d := New(config.Discovery{
+		AppRoot: t.TempDir(), SlotDirPrefix: "agent-", RepoSubdir: "parkee-agent-backoffice",
+		NginxSitesDir: t.TempDir(), Services: []string{"watersheep"},
+		ProbeHost: "127.0.0.1",
+	})
+	slots := d.StatusStaging(context.Background(), []store.Environment{
+		{
+			Name:      "development-07",
+			ProbeURLs: map[string]string{"watersheep": up.URL + "/actuator/info", "wbo": up.URL + "/details.json"},
+		},
+	})
+	if len(slots) != 1 || slots[0].Overall() != "healthy" {
+		t.Fatalf("expected development-07 healthy via manual WBO override, got %+v", slots)
+	}
+	var wbo Service
+	for _, svc := range slots[0].Services {
+		if svc.Name == "wbo" {
+			wbo = svc
+		}
+	}
+	if wbo.State != "running" || wbo.RunningVersion != "v1.18.0-44924546" {
+		t.Fatalf("expected WBO running with version from override URL, got %+v", wbo)
+	}
+	if len(slots[0].Domains) != 1 {
+		t.Fatalf("expected domain pill from WBO override URL, got %v", slots[0].Domains)
+	}
+}
+
 func TestStatusAutomationMissingPort(t *testing.T) {
 	up := upServer(t, "v2.95.4-988a036d9c")
 	d := New(config.Discovery{Services: []string{"watersheep", "fisherman"}})
