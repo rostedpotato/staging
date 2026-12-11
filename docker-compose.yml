@@ -50,6 +50,10 @@ services:
       - "pos-staging-08.pos-parkee.local:10.20.1.12"
       - "pos-staging-09.pos-parkee.local:10.20.1.12"
       - "pos-staging-10.pos-parkee.local:10.20.1.12"
+      # development-07 lives on its own VM (10.20.0.201), not on 10.20.1.12,
+      # so its name maps to a different IP. Used by the manual wbo probe URL
+      # (https://pos-staging-07.pos-parkee.local/details.json).
+      - "pos-staging-07.pos-parkee.local:10.20.0.201"
       # production.slots[].probeURLs for "0eu" (server-0eu) use the raw
       # ZeroTier IP 10.20.3.135 directly, not a .local domain name, so no
       # extra_hosts entry is needed for them: a plain IP needs no DNS
