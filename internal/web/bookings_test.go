@@ -251,7 +251,7 @@ func TestDashboard_LinearDropdownShowsOwnerAndCoOwners(t *testing.T) {
 	resID := active[0].ID
 
 	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
-		"id": {itoa(resID)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/eng-issue"}})
+		"id": {itoa(resID)}, "name": {"eng1"}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/eng-issue"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, owner, ts.URL+"/bookings/collab/decide", url.Values{"id": {itoa(c.ID)}, "decision": {"approve"}})
@@ -369,6 +369,7 @@ func TestDashboard_LinearDropdownShowsMultipleLinksPerUser(t *testing.T) {
 
 	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
 		"id":   {itoa(resID)},
+		"name": {"eng1"},
 		"team": {"team-eng"},
 		"linearUrl": {
 			"https://linear.app/parkee/issue/ENG-201/backend",

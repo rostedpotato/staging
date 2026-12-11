@@ -56,7 +56,7 @@
             <p>A QA and one or more engineers working the same task can all get deploy access to one booking — one owner, several co-owners.</p>
             <ol>
               <li>Book the slot as usual. You become its <b>owner</b>.</li>
-              <li>Each partner opens this page, fills in their team and one or more Linear links in the <b>Co-owners</b> column of that booking, and clicks <b>Request to join</b>.</li>
+              <li>Each partner opens this page, fills in their name, team, and one or more Linear links in the <b>Co-owners</b> column of that booking, and clicks <b>Request to join</b>.</li>
               <li>You see every request on the same row and click <b>Approve</b> (or <b>Reject</b>) for each.</li>
               <li>Once approved, a co-owner can deploy to that slot too, until the booking ends. Either side can end it early: they click <b>Leave</b>, or you click <b>Revoke</b>.</li>
             </ol>
@@ -352,7 +352,7 @@
                 {{$c := .}}
                 {{$cLinks := .LinearLinks}}
                 <div class="collab-row">
-                  <span class="tag st-success">{{.Name}}{{if .Team}} ({{.Team}}){{end}}</span>
+                  <span class="tag st-success">{{if .Name}}{{.Name}}{{else}}{{.Username}}{{end}}{{if .Team}} ({{.Team}}){{end}}</span>
                   {{range $i, $u := $cLinks}}<a class="hint" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i (len $cLinks)}}</a>{{end}}
                   {{if eq .Username $.Username}}
                   <form method="post" action="/bookings/collab/leave" onsubmit="return confirm('Give up your co-owner access to this booking?');">
@@ -360,7 +360,7 @@
                     <button class="btn small danger" type="submit">Leave</button>
                   </form>
                   {{else if or (eq $res.Username $.Username) $.IsAdmin}}
-                  <form method="post" action="/bookings/collab/revoke" onsubmit="return confirm('Remove {{$c.Name}} as co-owner?');">
+                  <form method="post" action="/bookings/collab/revoke" onsubmit="return confirm('Remove {{if $c.Name}}{{$c.Name}}{{else}}{{$c.Username}}{{end}} as co-owner?');">
                     <input type="hidden" name="id" value="{{$c.ID}}">
                     <button class="btn small danger" type="submit">Revoke</button>
                   </form>
@@ -371,7 +371,7 @@
                 {{$c := .}}
                 {{$cLinks := .LinearLinks}}
                 <div class="collab-row">
-                  <span class="tag st-queued">{{.Name}}{{if .Team}} ({{.Team}}){{end}} wants to join</span>
+                  <span class="tag st-queued">{{if .Name}}{{.Name}}{{else}}{{.Username}}{{end}}{{if .Team}} ({{.Team}}){{end}} wants to join</span>
                   {{range $i, $u := $cLinks}}<a class="hint" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i (len $cLinks)}}</a>{{end}}
                   <form method="post" action="/bookings/collab/decide" class="inline-actions">
                     <input type="hidden" name="id" value="{{$c.ID}}">
@@ -394,6 +394,7 @@
               {{if $collab.CanRequest}}
                 <form method="post" action="/bookings/collab/request" class="collabform">
                   <input type="hidden" name="id" value="{{.ID}}">
+                  <input type="text" name="name" placeholder="your name" maxlength="120" required>
                   <input type="text" name="team" placeholder="your team" maxlength="120" required>
                   <div class="linear-group compact" data-max="{{$.MaxLinearLinks}}">
                     <div class="linear-inputs">

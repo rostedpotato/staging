@@ -59,7 +59,7 @@ func TestCollab_RequestAndApproveFlow(t *testing.T) {
 
 	// Engineer requests to join.
 	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
-		"id": {strconv.FormatInt(resID, 10)}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
+		"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"team-eng"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	loc := r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "notice=") {
@@ -94,7 +94,7 @@ func TestCollab_OwnerCannotRequestOwnBooking(t *testing.T) {
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
 	r := post(t, qa, ts.URL+"/bookings/collab/request", url.Values{
-		"id": {strconv.FormatInt(resID, 10)}, "team": {"team-qa"}, "linearUrl": {"https://linear.app/x/y-1"}})
+		"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"team-qa"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	loc := r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "error=") {
@@ -113,10 +113,10 @@ func TestCollab_MultipleDistinctUsersCanRequestConcurrently(t *testing.T) {
 	eng2 := provisionAndLogin(t, ts, st, "eng2", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng1, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng1, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 
-	r = post(t, eng2, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r = post(t, eng2, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	loc := r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "notice=") {
@@ -132,10 +132,10 @@ func TestCollab_SameUserCannotRequestTwice(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 
-	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	loc := r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "error=") {
@@ -151,14 +151,14 @@ func TestCollab_RequestWithoutLinearURLRejected(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}})
 	loc := r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "error=") {
 		t.Fatalf("missing Linear link should be rejected, got %s", loc)
 	}
 
-	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://example.com/not-linear"}})
+	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://example.com/not-linear"}})
 	loc = r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "error=") {
@@ -174,8 +174,8 @@ func TestCollab_RequestMultipleLinearURLs(t *testing.T) {
 
 	// An invalid 2nd Linear URL must be rejected.
 	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
-		"id":        {strconv.FormatInt(resID, 10)},
-		"team":      {"team-eng"},
+		"id":   {strconv.FormatInt(resID, 10)},
+		"name": {"Eng"}, "team": {"team-eng"},
 		"linearUrl": {"https://linear.app/parkee/issue/ENG-1", "https://example.com/bad"},
 	})
 	loc := r.Header.Get("Location")
@@ -186,8 +186,8 @@ func TestCollab_RequestMultipleLinearURLs(t *testing.T) {
 
 	// Submitting 2 valid Linear links (plus an empty field) succeeds and stores both.
 	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
-		"id":        {strconv.FormatInt(resID, 10)},
-		"team":      {"team-eng"},
+		"id":   {strconv.FormatInt(resID, 10)},
+		"name": {"Eng"}, "team": {"team-eng"},
 		"linearUrl": {"https://linear.app/parkee/issue/ENG-1", "", "https://linear.app/parkee/issue/ENG-2"},
 	})
 	loc = r.Header.Get("Location")
@@ -205,6 +205,42 @@ func TestCollab_RequestMultipleLinearURLs(t *testing.T) {
 	}
 }
 
+func TestCollab_RequiresNameAndUsesSubmittedName(t *testing.T) {
+	ts, st := newTestServer(t, "dev-01")
+	qa := provisionAndLogin(t, ts, st, "qa1", store.RoleEngineering)
+	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
+	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
+
+	// Missing name is rejected.
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
+		"id":        {strconv.FormatInt(resID, 10)},
+		"team":      {"team-eng"},
+		"linearUrl": {"https://linear.app/parkee/issue/ENG-1"},
+	})
+	loc := r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("missing name should be rejected, got %s", loc)
+	}
+
+	// Submitted display name overrides the account's default name.
+	r = post(t, eng, ts.URL+"/bookings/collab/request", url.Values{
+		"id":        {strconv.FormatInt(resID, 10)},
+		"name":      {"Budi"},
+		"team":      {"team-eng"},
+		"linearUrl": {"https://linear.app/parkee/issue/ENG-1"},
+	})
+	loc = r.Header.Get("Location")
+	r.Body.Close()
+	if !strings.Contains(loc, "notice=") {
+		t.Fatalf("request with name+team+linearUrl should succeed, got %s", loc)
+	}
+	c := collabFor(t, st, resID, "eng1")
+	if c == nil || c.Name != "Budi" {
+		t.Fatalf("expected stored Name=Budi, got %+v", c)
+	}
+}
+
 func TestCollab_OnlyOwnerCanDecide(t *testing.T) {
 	ts, st := newTestServer(t, "dev-01")
 	qa := provisionAndLogin(t, ts, st, "qa1", store.RoleEngineering)
@@ -212,7 +248,7 @@ func TestCollab_OnlyOwnerCanDecide(t *testing.T) {
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 
@@ -231,7 +267,7 @@ func TestCollab_RejectThenNewRequestAllowed(t *testing.T) {
 	eng2 := provisionAndLogin(t, ts, st, "eng2", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng1, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng1, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 
@@ -239,7 +275,7 @@ func TestCollab_RejectThenNewRequestAllowed(t *testing.T) {
 		"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"reject"}})
 	r.Body.Close()
 
-	r = post(t, eng2, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r = post(t, eng2, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	loc := r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "notice=") {
@@ -254,7 +290,7 @@ func TestCollab_LeaveBySelfOnly(t *testing.T) {
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -282,7 +318,7 @@ func TestCollab_LeaveBySelfOnly(t *testing.T) {
 	}
 
 	// Slot is open again for a new request.
-	r = post(t, stranger, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r = post(t, stranger, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	loc = r.Header.Get("Location")
 	r.Body.Close()
 	if !strings.Contains(loc, "notice=") {
@@ -296,7 +332,7 @@ func TestCollab_OwnerCanRevokeApprovedCoOwner(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -322,7 +358,7 @@ func TestCollab_StrangerCannotRevoke(t *testing.T) {
 	stranger := provisionAndLogin(t, ts, st, "stranger", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -343,7 +379,7 @@ func TestCollab_AdminCanDecideAndRevoke(t *testing.T) {
 	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 
@@ -370,7 +406,7 @@ func TestCollab_BookingEndedRevokesAccessEvenIfRowStillApproved(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})
@@ -397,7 +433,7 @@ func TestCollab_AuditTrail(t *testing.T) {
 	eng := provisionAndLogin(t, ts, st, "eng1", store.RoleEngineering)
 	resID := bookAs(t, qa, ts.URL, st, "dev-01", "QA One", "team-qa")
 
-	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
+	r := post(t, eng, ts.URL+"/bookings/collab/request", url.Values{"id": {strconv.FormatInt(resID, 10)}, "name": {"Eng"}, "team": {"t"}, "linearUrl": {"https://linear.app/x/y-1"}})
 	r.Body.Close()
 	c := collabFor(t, st, resID, "eng1")
 	r = post(t, qa, ts.URL+"/bookings/collab/decide", url.Values{"id": {strconv.FormatInt(c.ID, 10)}, "decision": {"approve"}})

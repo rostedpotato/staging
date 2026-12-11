@@ -301,13 +301,18 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	u := auth.UserFrom(r.Context())
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	name := strings.TrimSpace(r.FormValue("name"))
 	team := strings.TrimSpace(r.FormValue("team"))
+	if name == "" {
+		redirectBookings(w, r, "", "name is required")
+		return
+	}
 	if team == "" {
 		redirectBookings(w, r, "", "team is required")
 		return
 	}
-	if len(team) > 120 {
-		redirectBookings(w, r, "", "team must be at most 120 characters")
+	if len(name) > 120 || len(team) > 120 {
+		redirectBookings(w, r, "", "name and team must be at most 120 characters")
 		return
 	}
 	linearURLs, err := validateLinearURLs(r.PostForm["linearUrl"])
@@ -320,13 +325,13 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 		redirectBookings(w, r, "", "reservation not found")
 		return
 	}
-	c, err := s.st.RequestCollaborator(res.ID, u.ID, u.Username, u.Name, team, store.EncodeLinearURLs(linearURLs))
+	c, err := s.st.RequestCollaborator(res.ID, u.ID, u.Username, name, team, store.EncodeLinearURLs(linearURLs))
 	if err != nil {
 		redirectBookings(w, r, "", err.Error())
 		return
 	}
 	_ = s.st.Audit(u.ID, u.Username, "REQUEST_COLLAB", "reservation", strconv.FormatInt(res.ID, 10),
-		map[string]any{"slot": res.Slot, "owner": res.Username, "collabID": c.ID, "linearUrls": linearURLs})
+		map[string]any{"slot": res.Slot, "owner": res.Username, "collabID": c.ID, "name": name, "team": team, "linearUrls": linearURLs})
 	redirectBookings(w, r, "Requested to join "+res.Slot+"; waiting for "+bookingDisplayName(*res)+" to approve.", "")
 }
 
