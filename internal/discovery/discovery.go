@@ -6,6 +6,7 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -51,14 +52,22 @@ func (d *Discoverer) StatusStaging(ctx context.Context, envs []store.Environment
 			}
 			services[i].Container = services[i].Name + "-" + e.Name
 		}
-		wbo := newWBOService(wboURLsFor(wboDomains[e.Name], d.cfg.WBOURL, e.Name))
+		wboURLs := wboURLsFor(wboDomains[e.Name], d.cfg.WBOURL, e.Name)
+		slotDomains := domains[e.Name]
+		if override := e.ProbeURLs[wboProbeKey]; override != "" {
+			wboURLs = []string{override}
+			if u, err := url.Parse(override); err == nil && u.Host != "" && len(slotDomains) == 0 {
+				slotDomains = []string{u.Host}
+			}
+		}
+		wbo := newWBOService(wboURLs)
 		if len(wbo.wboURLs) == 0 && broken > 0 {
 			wbo.Status = fmt.Sprintf("no WBO url: %d nginx config link(s) in %s are unreadable (mount /etc/nginx/sites-available too)", broken, d.cfg.NginxSitesDir)
 		}
 		slots = append(slots, Slot{
 			Name:       e.Name,
 			Dir:        dir,
-			Domains:    domains[e.Name],
+			Domains:    slotDomains,
 			Branch:     branch,
 			Commit:     commit,
 			Version:    version,

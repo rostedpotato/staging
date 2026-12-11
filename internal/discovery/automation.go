@@ -18,6 +18,9 @@ func (d *Discoverer) StatusAutomation(ctx context.Context, auto config.Automatio
 	slots := make([]Slot, 0, len(envs))
 	for _, e := range envs {
 		urls := wboURLsFor(nil, auto.WBOURL, e.Name)
+		if override := e.ProbeURLs[wboProbeKey]; override != "" {
+			urls = []string{override}
+		}
 		slot := Slot{Name: e.Name, Desired: e.DesiredState, Services: append(d.portServices(e.Ports, e.ProbeURLs), newWBOService(urls))}
 		for _, raw := range urls {
 			if u, err := url.Parse(raw); err == nil && u.Host != "" {
