@@ -46,15 +46,17 @@ type Collaborator struct {
 	Username      string
 	Name          string
 	Team          string
-	// LinearURL is required for new co-owner requests (see
-	// web.validateLinearURL); requests made before this field existed may
-	// have it blank.
+	// LinearURL stores one or more Linear issue URLs for this co-owner
+	// request (single URL verbatim or JSON array; use LinearLinks() to read).
 	LinearURL   string
 	Status      string
 	RequestedAt string
 	DecidedAt   time.Time // zero if not yet decided
 	DecidedBy   sql.NullInt64
 }
+
+// LinearLinks returns all Linear issue URLs attached to this co-owner row.
+func (c Collaborator) LinearLinks() []string { return ParseLinearURLs(c.LinearURL) }
 
 // RequestCollaborator records a request to co-own reservationID. Fails with
 // ErrCollabIsOwner if the requester is the booking's owner, ErrCollabExists

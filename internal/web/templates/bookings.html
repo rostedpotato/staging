@@ -38,7 +38,15 @@
       <label><span>Name <span class="required-mark">*</span></span> <input type="text" name="name" maxlength="120" required></label>
       <label><span>Team <span class="required-mark">*</span></span> <input type="text" name="team" maxlength="120" required></label>
       <label class="wide"><span>Purpose <span class="required-mark">*</span></span> <input type="text" name="purpose" placeholder="e.g. Payment QA" maxlength="200" required></label>
-      <label class="wide"><span>Linear link <span class="required-mark">*</span></span> <input type="url" name="linearUrl" placeholder="https://linear.app/team/issue/ABC-123" maxlength="500" required></label>
+      <div class="linear-group wide" data-max="{{.MaxLinearLinks}}">
+        <span class="field-label">Linear links <span class="required-mark">*</span></span>
+        <div class="linear-inputs">
+          <div class="linear-input-row">
+            <input type="url" name="linearUrl" placeholder="https://linear.app/team/issue/ABC-123" maxlength="500" required>
+          </div>
+        </div>
+        <button type="button" class="btn small add-linear-btn">+ Add Linear link</button>
+      </div>
       <div class="calwrap">
         <div class="cal-label">Dates <span class="required-mark">*</span></div>
         <div class="cal-row">
@@ -48,11 +56,11 @@
             <p>A QA and one or more engineers working the same task can all get deploy access to one booking — one owner, several co-owners.</p>
             <ol>
               <li>Book the slot as usual. You become its <b>owner</b>.</li>
-              <li>Each partner opens this page, fills in their team and Linear link in the <b>Co-owner</b> column of that booking, and clicks <b>Request to join</b>.</li>
+              <li>Each partner opens this page, fills in their team and one or more Linear links in the <b>Co-owners</b> column of that booking, and clicks <b>Request to join</b>.</li>
               <li>You see every request on the same row and click <b>Approve</b> (or <b>Reject</b>) for each.</li>
               <li>Once approved, a co-owner can deploy to that slot too, until the booking ends. Either side can end it early: they click <b>Leave</b>, or you click <b>Revoke</b>.</li>
             </ol>
-            <p class="hint">Up to {{.MaxCollaborators}} co-owners per booking. A Linear link is required for every co-owner request too.</p>
+            <p class="hint">Up to {{.MaxCollaborators}} co-owners per booking. At least one Linear link is required for every booking and co-owner request (use <b>+ Add Linear link</b> / <b>+ Link</b> to add more).</p>
           </aside>
         </div>
         <div class="cal-legend">
@@ -328,16 +336,24 @@
             <td><b>{{.Slot}}</b></td>
             <td>{{.Name}}</td>
             <td>{{.Team}}</td>
-            <td>{{if .LinearURL}}<a href="{{.LinearURL}}" target="_blank" rel="noopener">Issue</a>{{else}}<span class="hint">—</span>{{end}}</td>
+            <td>
+              {{$ownerLinks := .LinearLinks}}
+              {{if $ownerLinks}}
+                <div class="linear-cell">
+                  {{range $i, $u := $ownerLinks}}<a href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i (len $ownerLinks)}}</a>{{end}}
+                </div>
+              {{else}}<span class="hint">—</span>{{end}}
+            </td>
             <td>{{fmtDate .Start}}</td>
             <td>{{fmtDate .End}}</td>
             <td>{{.Purpose}}</td>
             <td>
               {{range $collab.Approved}}
                 {{$c := .}}
+                {{$cLinks := .LinearLinks}}
                 <div class="collab-row">
                   <span class="tag st-success">{{.Name}}{{if .Team}} ({{.Team}}){{end}}</span>
-                  {{if .LinearURL}}<a class="hint" href="{{.LinearURL}}" target="_blank" rel="noopener">Issue</a>{{end}}
+                  {{range $i, $u := $cLinks}}<a class="hint" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i (len $cLinks)}}</a>{{end}}
                   {{if eq .Username $.Username}}
                   <form method="post" action="/bookings/collab/leave" onsubmit="return confirm('Give up your co-owner access to this booking?');">
                     <input type="hidden" name="id" value="{{$c.ID}}">
@@ -353,9 +369,10 @@
               {{end}}
               {{range $collab.PendingForOwner}}
                 {{$c := .}}
+                {{$cLinks := .LinearLinks}}
                 <div class="collab-row">
                   <span class="tag st-queued">{{.Name}}{{if .Team}} ({{.Team}}){{end}} wants to join</span>
-                  {{if .LinearURL}}<a class="hint" href="{{.LinearURL}}" target="_blank" rel="noopener">Issue</a>{{end}}
+                  {{range $i, $u := $cLinks}}<a class="hint" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i (len $cLinks)}}</a>{{end}}
                   <form method="post" action="/bookings/collab/decide" class="inline-actions">
                     <input type="hidden" name="id" value="{{$c.ID}}">
                     <input type="hidden" name="decision" value="approve">
@@ -378,7 +395,14 @@
                 <form method="post" action="/bookings/collab/request" class="collabform">
                   <input type="hidden" name="id" value="{{.ID}}">
                   <input type="text" name="team" placeholder="your team" maxlength="120" required>
-                  <input type="url" name="linearUrl" placeholder="Linear link" maxlength="500" required>
+                  <div class="linear-group compact" data-max="{{$.MaxLinearLinks}}">
+                    <div class="linear-inputs">
+                      <div class="linear-input-row">
+                        <input type="url" name="linearUrl" placeholder="Linear link" maxlength="500" required>
+                      </div>
+                    </div>
+                    <button type="button" class="btn small add-linear-btn" title="Add another Linear link">+ Link</button>
+                  </div>
                   <button class="btn small" type="submit">Request to join</button>
                 </form>
               {{end}}
@@ -398,7 +422,7 @@
             </td>
           </tr>
         {{else}}
-          <tr><td colspan="8" class="empty">No active bookings.</td></tr>
+          <tr><td colspan="9" class="empty">No active bookings.</td></tr>
         {{end}}
       </tbody>
     </table>
@@ -426,5 +450,57 @@
     </table>
   </section>
 </main>
+<script>
+(function () {
+  function syncGroup(group) {
+    var max = parseInt(group.getAttribute('data-max'), 10) || 10;
+    var count = group.querySelectorAll('.linear-input-row').length;
+    var btn = group.querySelector('.add-linear-btn');
+    if (btn) btn.disabled = count >= max;
+  }
+
+  document.addEventListener('click', function (e) {
+    var addBtn = e.target.closest('.add-linear-btn');
+    if (addBtn) {
+      var group = addBtn.closest('.linear-group');
+      var list = group && group.querySelector('.linear-inputs');
+      if (!group || !list) return;
+      var max = parseInt(group.getAttribute('data-max'), 10) || 10;
+      if (list.querySelectorAll('.linear-input-row').length >= max) return;
+
+      var first = list.querySelector('input[name="linearUrl"]');
+      var row = document.createElement('div');
+      row.className = 'linear-input-row';
+
+      var inp = document.createElement('input');
+      inp.type = 'url';
+      inp.name = 'linearUrl';
+      inp.maxLength = 500;
+      inp.placeholder = first ? first.placeholder : 'https://linear.app/team/issue/ABC-123';
+
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn small danger remove-linear-btn';
+      rm.title = 'Remove link';
+      rm.textContent = '×';
+
+      row.appendChild(inp);
+      row.appendChild(rm);
+      list.appendChild(row);
+      syncGroup(group);
+      inp.focus();
+      return;
+    }
+
+    var rmBtn = e.target.closest('.remove-linear-btn');
+    if (rmBtn) {
+      var group = rmBtn.closest('.linear-group');
+      var row = rmBtn.closest('.linear-input-row');
+      if (row) row.remove();
+      if (group) syncGroup(group);
+    }
+  });
+})();
+</script>
 </body>
 </html>

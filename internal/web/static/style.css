@@ -74,9 +74,10 @@ code { background: #0c0e13; padding: 1px 6px; border-radius: 4px; }
 .linear-dropdown { margin-top: 8px; }
 .linear-dropdown summary { width: 100%; text-align: left; cursor: pointer; }
 .linear-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.linear-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; background: #0c0e13; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.linear-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; font-size: 12px; background: #0c0e13; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .linear-name { color: var(--text); }
-.linear-link { color: #8ab4ff; text-decoration: none; }
+.linear-urls { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.linear-link { color: #8ab4ff; text-decoration: none; white-space: nowrap; }
 .linear-link:hover { text-decoration: underline; }
 footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
 
@@ -123,6 +124,16 @@ td.empty { color: var(--muted); text-align: center; padding: 20px; }
 .bookform label.slot { min-width: 220px; }
 .bookform label.slot select { width: 100%; }
 .bookform input, .bookform select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); }
+.linear-group { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.linear-group.wide { flex: 1; min-width: 260px; }
+.linear-group .field-label { font-size: 12px; color: var(--muted); }
+.linear-inputs { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.linear-input-row { display: flex; gap: 6px; align-items: center; width: 100%; }
+.linear-input-row input { flex: 1; min-width: 150px; }
+.linear-group.compact { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
+.linear-group.compact .linear-inputs { width: auto; }
+.linear-group.compact .linear-input-row { width: auto; }
+.linear-cell { display: flex; flex-wrap: wrap; gap: 6px; }
 .btn.small { width: auto; margin: 0; padding: 5px 10px; font-size: 12px; }
 .btn.danger { border-color: var(--down); color: #ffb4b4; }
 

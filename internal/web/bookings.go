@@ -24,6 +24,10 @@ var bookingLoc = time.Local
 // lock an env for months. Longer needs can be booked in several steps.
 const maxBookingDays = 30
 
+// maxLinearLinksPerUser caps how many Linear issue links a single user can
+// attach to one booking or co-owner request.
+const maxLinearLinksPerUser = 10
+
 // bookedRange is one active booking, sent to the page so the calendar can
 // mark taken days. Dates are local YYYY-MM-DD, both ends inclusive.
 type bookedRange struct {
@@ -45,6 +49,7 @@ type bookingsPage struct {
 	Mine             []store.Reservation
 	MaxDays          int
 	MaxCollaborators int
+	MaxLinearLinks   int
 	Booked           map[string][]bookedRange // slot -> active bookings
 	// Collab, keyed by reservation id, carries the co-ownership state needed
 	// to render the right action (request/approve/reject/leave/revoke) for
@@ -112,6 +117,7 @@ func (s *Server) handleBookings(w http.ResponseWriter, r *http.Request) {
 		Mine:             mine,
 		MaxDays:          maxBookingDays,
 		MaxCollaborators: store.MaxCollaboratorsPerReservation,
+		MaxLinearLinks:   maxLinearLinksPerUser,
 		Booked:           booked,
 		Collab:           s.collabViewsFor(active, u.ID),
 		Notice:           r.URL.Query().Get("notice"),
@@ -178,12 +184,15 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/bookings", http.StatusSeeOther)
 		return
 	}
+	if err := r.ParseForm(); err != nil {
+		redirectBookings(w, r, "", "invalid form submission")
+		return
+	}
 	u := auth.UserFrom(r.Context())
 	slot := r.FormValue("slot")
 	name := strings.TrimSpace(r.FormValue("name"))
 	team := strings.TrimSpace(r.FormValue("team"))
 	purpose := strings.TrimSpace(r.FormValue("purpose"))
-	linearURL := strings.TrimSpace(r.FormValue("linearUrl"))
 	if name == "" {
 		redirectBookings(w, r, "", "name is required")
 		return
@@ -200,10 +209,12 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		redirectBookings(w, r, "", "name and team must be at most 120 characters; purpose must be at most 200 characters")
 		return
 	}
-	if err := validateLinearURL(linearURL); err != nil {
+	linearURLs, err := validateLinearURLs(r.PostForm["linearUrl"])
+	if err != nil {
 		redirectBookings(w, r, "", err.Error())
 		return
 	}
+	encodedLinear := store.EncodeLinearURLs(linearURLs)
 	startDate, endDate := r.FormValue("startDate"), r.FormValue("endDate")
 	start, end, err := parseBookingRange(startDate, endDate)
 	if err != nil {
@@ -215,7 +226,7 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.st.CreateReservationWithDetails(slot, u.ID, u.Username, name, team, purpose, linearURL, start, end)
+	res, err := s.st.CreateReservationWithDetails(slot, u.ID, u.Username, name, team, purpose, encodedLinear, start, end)
 	if err != nil {
 		var conflict *store.ConflictError
 		if errors.As(err, &conflict) {
@@ -235,7 +246,7 @@ func (s *Server) handleBookingCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.Audit(u.ID, u.Username, "RESERVE", "reservation", strconv.FormatInt(res.ID, 10),
-		map[string]any{"slot": slot, "start": start, "end": end, "name": name, "team": team, "purpose": purpose, "linearUrl": linearURL})
+		map[string]any{"slot": slot, "start": start, "end": end, "name": name, "team": team, "purpose": purpose, "linearUrls": linearURLs})
 	when := startDate
 	if endDate != "" && endDate != startDate {
 		when += " to " + endDate
@@ -284,10 +295,13 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/bookings", http.StatusSeeOther)
 		return
 	}
+	if err := r.ParseForm(); err != nil {
+		redirectBookings(w, r, "", "invalid form submission")
+		return
+	}
 	u := auth.UserFrom(r.Context())
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	team := strings.TrimSpace(r.FormValue("team"))
-	linearURL := strings.TrimSpace(r.FormValue("linearUrl"))
 	if team == "" {
 		redirectBookings(w, r, "", "team is required")
 		return
@@ -296,7 +310,8 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 		redirectBookings(w, r, "", "team must be at most 120 characters")
 		return
 	}
-	if err := validateLinearURL(linearURL); err != nil {
+	linearURLs, err := validateLinearURLs(r.PostForm["linearUrl"])
+	if err != nil {
 		redirectBookings(w, r, "", err.Error())
 		return
 	}
@@ -305,13 +320,13 @@ func (s *Server) handleCollabRequest(w http.ResponseWriter, r *http.Request) {
 		redirectBookings(w, r, "", "reservation not found")
 		return
 	}
-	c, err := s.st.RequestCollaborator(res.ID, u.ID, u.Username, u.Name, team, linearURL)
+	c, err := s.st.RequestCollaborator(res.ID, u.ID, u.Username, u.Name, team, store.EncodeLinearURLs(linearURLs))
 	if err != nil {
 		redirectBookings(w, r, "", err.Error())
 		return
 	}
 	_ = s.st.Audit(u.ID, u.Username, "REQUEST_COLLAB", "reservation", strconv.FormatInt(res.ID, 10),
-		map[string]any{"slot": res.Slot, "owner": res.Username, "collabID": c.ID, "linearUrl": linearURL})
+		map[string]any{"slot": res.Slot, "owner": res.Username, "collabID": c.ID, "linearUrls": linearURLs})
 	redirectBookings(w, r, "Requested to join "+res.Slot+"; waiting for "+bookingDisplayName(*res)+" to approve.", "")
 }
 
@@ -440,6 +455,32 @@ func validateLinearURL(raw string) error {
 		return errors.New("Linear link must be a linear.app URL, e.g. https://linear.app/team/issue/ABC-123")
 	}
 	return nil
+}
+
+// validateLinearURLs trims, deduplicates, and validates one or more Linear
+// issue links submitted by a user. Blank extra inputs are ignored as long as
+// at least one valid link is provided.
+func validateLinearURLs(raw []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range raw {
+		u := strings.TrimSpace(r)
+		if u == "" || seen[u] {
+			continue
+		}
+		if err := validateLinearURL(u); err != nil {
+			return nil, err
+		}
+		seen[u] = true
+		out = append(out, u)
+		if len(out) > maxLinearLinksPerUser {
+			return nil, fmt.Errorf("at most %d Linear links allowed per request", maxLinearLinksPerUser)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("a Linear issue link is required")
+	}
+	return out, nil
 }
 
 // parseBookingRange reads a start date and an optional end date (YYYY-MM-DD,
