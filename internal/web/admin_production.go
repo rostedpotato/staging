@@ -48,6 +48,7 @@ type manualEnvRow struct {
 	Server    string
 	Ports     map[string]int    // service name -> port (staging/automation only)
 	ProbeURLs map[string]string // service name (+ "wbo") -> URL (production only)
+	LogURLs   map[string]string // service name (+ "wbo") -> raw-log-text fetch URL, any category
 	Overall   string            // live status badge, best-effort (may be "unknown" if never scanned)
 }
 
@@ -91,7 +92,7 @@ func (s *Server) handleAdminProduction(w http.ResponseWriter, r *http.Request) {
 		if overall == "" {
 			overall = "unknown"
 		}
-		rows = append(rows, manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, Overall: overall})
+		rows = append(rows, manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, LogURLs: e.LogURLs, Overall: overall})
 	}
 	s.render(w, "admin_production.html", adminProductionPage{
 		Username:     u.Username,
@@ -112,6 +113,24 @@ func (s *Server) collectProbeURLs(r *http.Request) map[string]string {
 	keys := append(append([]string{}, s.cfg.Discovery.Services...), wboFieldKey)
 	for _, svc := range keys {
 		if v := strings.TrimSpace(r.FormValue("probeurl_" + svc)); v != "" {
+			out[svc] = v
+		}
+	}
+	return out
+}
+
+// collectLogURLs reads logurl_<service> form fields (plus logurl_wbo) into a
+// map the same way collectProbeURLs does. A "Log URL" is a raw-log-text
+// fetch endpoint (see Environment.LogURLs) an admin pastes in for any env
+// whose logs this platform can't read via `docker logs` - e.g. a custom
+// systemd/VM env like "0eu", or a staging env on its own VM like
+// "development-07" (read back through an nginx `location` guarded by an
+// X-Log-Token header, see discovery.FetchHTTPLogTail).
+func (s *Server) collectLogURLs(r *http.Request) map[string]string {
+	out := map[string]string{}
+	keys := append(append([]string{}, s.cfg.Discovery.Services...), wboFieldKey)
+	for _, svc := range keys {
+		if v := strings.TrimSpace(r.FormValue("logurl_" + svc)); v != "" {
 			out[svc] = v
 		}
 	}
@@ -171,13 +190,18 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	logURLs := s.collectLogURLs(r)
+	if err := validateURLMap(logURLs, "Log URL"); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	ports, err := s.collectPorts(r)
 	if err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
 
-	if err := s.st.CreateManualEnv(name, server, ports, probeURLs); err != nil {
+	if err := s.st.CreateManualEnvWithLogs(name, server, ports, probeURLs, logURLs); err != nil {
 		if err == store.ErrEnvExists {
 			redirectTo(w, r, "/admin/production", "", "an environment named \""+name+"\" already exists")
 			return
@@ -186,7 +210,7 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	_ = s.st.Audit(actor.ID, actor.Username, "CREATE_MANUAL_ENV", "env", name,
-		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs})
+		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs, "logURLs": logURLs})
 	// NOT r.Context(): it is cancelled as soon as this handler returns (right
 	// after the redirect below), which would abort every in-flight probe (for
 	// EVERY env, staging/automation/production alike - refreshStatus scans all
@@ -211,6 +235,11 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	logURLs := s.collectLogURLs(r)
+	if err := validateURLMap(logURLs, "Log URL"); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	ports, err := s.collectPorts(r)
 	if err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
@@ -220,12 +249,16 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	if err := s.st.UpdateLogURLs(name, logURLs); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	if err := s.st.UpdatePorts(name, ports); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
 	_ = s.st.Audit(actor.ID, actor.Username, "UPDATE_MANUAL_ENV", "env", name,
-		map[string]any{"ports": ports, "probeURLs": probeURLs})
+		map[string]any{"ports": ports, "probeURLs": probeURLs, "logURLs": logURLs})
 	// See the comment in handleAdminProductionCreate: must not use r.Context().
 	go s.refreshStatus(context.Background())
 	redirectTo(w, r, "/admin/production", "Updated \""+name+"\".", "")
@@ -252,21 +285,29 @@ func (s *Server) handleAdminProductionDelete(w http.ResponseWriter, r *http.Requ
 }
 
 // validateProbeURLs rejects anything that is not a well-formed http(s) URL,
-// so a typo doesn't silently get curled by the background status loop.
+// so a typo doesn't silently get curled by the background status loop (also
+// used for logURLs - see validateURLMap).
 func validateProbeURLs(urls map[string]string) error {
+	return validateURLMap(urls, "probe URL")
+}
+
+// validateURLMap is shared validation for any service-keyed map of full
+// http(s) URLs (ProbeURLs and LogURLs alike): kind names the field in the
+// error message, e.g. "probe URL" or "Log URL".
+func validateURLMap(urls map[string]string, kind string) error {
 	for svc, raw := range urls {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return &probeURLError{svc: svc, raw: raw}
+			return &probeURLError{kind: kind, svc: svc, raw: raw}
 		}
 	}
 	return nil
 }
 
 type probeURLError struct {
-	svc, raw string
+	kind, svc, raw string
 }
 
 func (e *probeURLError) Error() string {
-	return "invalid probe URL for \"" + e.svc + "\": \"" + e.raw + "\" (must be a full http(s) URL)"
+	return "invalid " + e.kind + " for \"" + e.svc + "\": \"" + e.raw + "\" (must be a full http(s) URL)"
 }

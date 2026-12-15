@@ -13,7 +13,8 @@
     ],
     "refreshSeconds": 900,
     "probeHost": "host.docker.internal",
-    "statusSeconds": 120
+    "statusSeconds": 120,
+    "logToken": "SWIPER_JANGAN_MENCURI"
   },
   "auth": {
     "sessionTTLHours": 12,

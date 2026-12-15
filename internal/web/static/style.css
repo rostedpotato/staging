@@ -280,3 +280,12 @@ td.actions form { margin: 0; }
 .live-status.live .live-dot { background: var(--healthy); }
 .live-status.connecting { color: var(--degraded); }
 .live-status.connecting .live-dot { background: var(--degraded); }
+
+/* "Browse / Search" panel's virtual-scrolled result list: only rows inside
+   the visible scroll window are ever real DOM nodes (see logs.html's JS),
+   so a search returning tens of thousands of matches stays light to render. */
+.vscroll { max-height: 60vh; min-height: 200px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: #0a0c10; margin: 10px 0 6px; }
+.vscroll-spacer { position: relative; width: 100%; }
+.vscroll-viewport { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
+.vscroll-row { height: 20px; line-height: 20px; padding: 0 10px; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace; color: #cdd3df; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.vscroll-row:hover { background: #121520; white-space: pre-wrap; overflow: visible; height: auto; }

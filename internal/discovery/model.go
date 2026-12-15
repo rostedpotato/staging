@@ -25,8 +25,16 @@ type Service struct {
 	// probeActuatorURL). It may point at any host/port/path, e.g. behind a
 	// reverse proxy on a different server.
 	ProbeURL string
-	// noLogs marks a service with no Docker container to read logs from, so
-	// the "logs" link must never be shown even though it isn't WBO.
+	// LogURL is a raw-log-text URL (see Environment.LogURLs /
+	// /admin/production's "Log URL" field) for a service whose logs can be
+	// read over HTTP instead of `docker logs` (any category - a custom
+	// systemd/VM env like "0eu", or a staging env on its own VM like
+	// "development-07"). When set, HasLogs() is still true but /logs reads it
+	// via discovery.FetchHTTPLogTail instead of docker/SSH.
+	LogURL string
+	// noLogs marks a service with no Docker container to read logs from and
+	// no LogURL either, so the "logs" link must never be shown even though it
+	// isn't WBO.
 	noLogs bool
 }
 
@@ -56,10 +64,11 @@ func (s Slot) IsStopped() bool { return s.Desired == "stopped" }
 // while the app containers are stopped.
 func (v Service) isStatic() bool { return len(v.wboURLs) > 0 || v.Name == "wbo" }
 
-// HasLogs reports whether the service is backed by a Docker container whose
-// logs can be read (e.g. watersheep/fisherman, excluding static WBO and any
-// service explicitly marked noLogs, such as a production-like systemd env).
-func (v Service) HasLogs() bool { return !v.isStatic() && !v.noLogs }
+// HasLogs reports whether the service's logs can be read somehow - either
+// via a real Docker container (e.g. watersheep/fisherman), or via an admin
+// configured LogURL (see Environment.LogURLs) - excluding static WBO and any
+// service explicitly marked noLogs with no LogURL either.
+func (v Service) HasLogs() bool { return !v.isStatic() && (!v.noLogs || v.LogURL != "") }
 
 // markStopped relabels port-backed services that are not answering as
 // "stopped" (grey) instead of "down" (red) on an env stopped on purpose.

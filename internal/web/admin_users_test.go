@@ -24,6 +24,7 @@ type testConfig struct {
 	dockerBin string
 	sshBin    string
 	apiKeys   []config.APIKey
+	logToken  string
 }
 
 // newTestServer builds the full HTTP stack with a temp DB. Optional slot
@@ -71,6 +72,7 @@ func newTestServerFull(t *testing.T, opt func(*testConfig), slots ...string) (*S
 	cfg.Discovery.DockerBin = tc.dockerBin
 	cfg.Discovery.Services = []string{"watersheep", "fisherman"}
 	cfg.Discovery.ProbeHost = "127.0.0.1"
+	cfg.Discovery.LogToken = tc.logToken
 	cfg.Automation = config.Automation{
 		Host: "127.0.0.1", ContainerInfix: "automation-",
 		SSH: config.AutomationSSH{User: "parkee", Port: 22, Bin: tc.sshBin},
