@@ -133,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/logs", s.auth.RequireUser(http.HandlerFunc(s.handleLogsPage)))
 	mux.Handle("/logs/stream", s.auth.RequireUser(http.HandlerFunc(s.handleLogsStream)))
 	mux.Handle("/logs/download", s.auth.RequireUser(http.HandlerFunc(s.handleLogsDownload)))
+	mux.Handle("/logs/search", s.auth.RequireUser(http.HandlerFunc(s.handleLogsSearch)))
 
 	// Admin-only management.
 	mux.Handle("/admin/users", s.auth.RequireAdmin(http.HandlerFunc(s.handleAdminUsers)))

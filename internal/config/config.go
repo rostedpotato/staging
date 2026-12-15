@@ -27,6 +27,19 @@ type Discovery struct {
 	// WBOURL is the details.json URL used for an env when nginx has no domain
 	// for it; "{env}" is replaced by the env name.
 	WBOURL string `json:"wboUrl"`
+	// LogToken is sent as the X-Log-Token header on every request to a
+	// service's LogURL (see store.Environment.LogURLs / /admin/production's
+	// "Log URL" field). It must match the token an admin's nginx `location`
+	// block checks for on the remote host, e.g.:
+	//
+	//   location /_internal/logs/<service>/ {
+	//       if ($http_x_log_token != "<this value>") { return 403; }
+	//       alias /path/to/log/dir/;
+	//   }
+	//
+	// Shared by every env/service that uses a Log URL - there is one token
+	// for the whole platform, not one per env.
+	LogToken string `json:"logToken"`
 }
 
 type Auth struct {

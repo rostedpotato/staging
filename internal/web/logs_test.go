@@ -3,11 +3,15 @@ package web
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +159,182 @@ func TestLogs_RejectsManualProbeURLOverride(t *testing.T) {
 	}
 	if !strings.Contains(body, "banner error") || !strings.Contains(body, "manual probe URL") {
 		t.Fatalf("expected a clear error banner, got: %s", body)
+	}
+}
+
+// fakeLogHTTPServer serves a raw log body over HTTP, honoring a Range header
+// and requiring a matching X-Log-Token - standing in for an admin-added
+// nginx `location` on a custom env's own host (see /admin/production's
+// "Log URL" field, e.g. development-07's agent-webhook.log).
+func fakeLogHTTPServer(t *testing.T, content, requireToken string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requireToken != "" && r.Header.Get("X-Log-Token") != requireToken {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		total := int64(len(content))
+		w.Header().Set("Content-Range", "bytes 0-"+strconv.FormatInt(total-1, 10)+"/"+strconv.FormatInt(total, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write([]byte(content))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A service with a Log URL configured (see /admin/production, used for a
+// custom env like "0eu" or a staging env on its own VM like
+// "development-07") must have /logs fetch it over HTTP with the configured
+// token, instead of ever calling docker/SSH.
+func TestLogs_UsesConfiguredLogURL(t *testing.T) {
+	logSrv := fakeLogHTTPServer(t, "2026-12-15 hello from fisherman\n", "SWIPER_JANGAN_MENCURI")
+	dockerBin, argsLog := fakeLogBin(t, "should not run")
+	ts, st := newTestServerWith(t, func(c *testConfig) {
+		c.dockerBin = dockerBin
+		c.logToken = "SWIPER_JANGAN_MENCURI"
+	}, "dev-04")
+	if err := st.UpdateLogURLs("dev-04", map[string]string{"fisherman": logSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=dev-04&service=fisherman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respBody := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(respBody, "hello from fisherman") {
+		t.Fatalf("expected log content in body, got: %s", respBody)
+	}
+	if !strings.Contains(respBody, "via Log URL") {
+		t.Fatalf("expected a Log URL indicator in body, got: %s", respBody)
+	}
+	if raw, _ := os.ReadFile(argsLog); strings.Contains(string(raw), "should not run") || len(raw) > 0 {
+		t.Fatalf("docker must never be called for a service with a Log URL, got calls: %s", string(raw))
+	}
+
+	// Download also goes through the Log URL.
+	dlResp, err := eng.Get(ts.URL + "/logs/download?" + url.Values{"env": {"dev-04"}, "service": {"fisherman"}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlBody := readBody(t, dlResp)
+	if dlResp.StatusCode != http.StatusOK || !strings.Contains(dlBody, "hello from fisherman") {
+		t.Fatalf("download via Log URL failed: status=%d body=%s", dlResp.StatusCode, dlBody)
+	}
+}
+
+// A wrong/missing log token must surface as a clear error, not a blank page
+// or a misleading docker-related message.
+func TestLogs_LogURLWrongToken(t *testing.T) {
+	logSrv := fakeLogHTTPServer(t, "secret\n", "SWIPER_JANGAN_MENCURI")
+	ts, st := newTestServerWith(t, func(c *testConfig) {
+		c.logToken = "WRONG_TOKEN"
+	}, "dev-04")
+	if err := st.UpdateLogURLs("dev-04", map[string]string{"fisherman": logSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=dev-04&service=fisherman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respBody := readBody(t, resp)
+	if !strings.Contains(respBody, "banner error") {
+		t.Fatalf("expected an error banner for a wrong log token, got: %s", respBody)
+	}
+}
+
+// /logs/search ("Browse / Search") must return only lines matching the
+// keyword within the given time range as JSON, never the whole range - see
+// handleLogsSearch.
+func TestLogsSearch_DockerEnv(t *testing.T) {
+	output := "2026-12-15T09:00:00.000000000Z startup ok\n" +
+		"2026-12-15T09:05:00.000000000Z payment FAILED for order 1\n" +
+		"2026-12-15T09:10:00.000000000Z another ok line\n"
+	bin, _ := fakeLogBin(t, output)
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs/search?" + url.Values{
+		"env": {"dev-04"}, "service": {"fisherman"},
+		"from": {"2026-12-15T08:00:00Z"}, "to": {"2026-12-15T10:00:00Z"},
+		"q": {"failed"},
+	}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, readBody(t, resp))
+	}
+	var out struct {
+		Lines     []string `json:"lines"`
+		Matches   int      `json:"matches"`
+		Truncated bool     `json:"truncated"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if out.Matches != 1 || !strings.Contains(out.Lines[0], "FAILED") {
+		t.Fatalf("unexpected search result: %+v", out)
+	}
+}
+
+// For a service with a configured Log URL, /logs/search must use
+// SearchHTTPLog (keyword only) instead of docker - from/to are accepted but
+// ignored for this source.
+func TestLogsSearch_LogURLEnv(t *testing.T) {
+	logSrv := fakeLogHTTPServer(t, "alpha\nbeta failed\ngamma\n", "SWIPER_JANGAN_MENCURI")
+	ts, st := newTestServerWith(t, func(c *testConfig) { c.logToken = "SWIPER_JANGAN_MENCURI" }, "dev-04")
+	if err := st.UpdateLogURLs("dev-04", map[string]string{"fisherman": logSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs/search?" + url.Values{
+		"env": {"dev-04"}, "service": {"fisherman"}, "q": {"failed"},
+	}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, readBody(t, resp))
+	}
+	var out struct {
+		Lines   []string `json:"lines"`
+		Matches int      `json:"matches"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if out.Matches != 1 || out.Lines[0] != "beta failed" {
+		t.Fatalf("unexpected search result: %+v", out)
+	}
+}
+
+func TestLogsSearch_AuthRequired(t *testing.T) {
+	ts, _ := newTestServer(t, "dev-04")
+	jar, _ := cookiejar.New(nil)
+	anon := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := anon.Get(ts.URL + "/logs/search?env=dev-04&service=watersheep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := resp.Header.Get("Location")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "/login") {
+		t.Fatalf("want 303 -> /login, got %d (%q)", resp.StatusCode, loc)
 	}
 }
 

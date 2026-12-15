@@ -45,12 +45,14 @@
         </select>
       </label>
 
+      {{if not .UsingLogURL}}
       <label>Since
         <select name="since">
           <option value="" {{if eq .Since ""}}selected{{end}}>All</option>
           {{range .SinceOptions}}<option value="{{.}}" {{if eq . $.Since}}selected{{end}}>Last {{.}}</option>{{end}}
         </select>
       </label>
+      {{end}}
 
       <button type="submit" class="btn small">Load logs</button>
     </form>
@@ -67,6 +69,7 @@
       </div>
       <div class="log-meta">
         {{if .ContainerName}}<span>Container: <code>{{.ContainerName}}</code></span>{{end}}
+        {{if .UsingLogURL}}<span class="tag">via Log URL (HTTP)</span>{{end}}
         {{if .SelectedServer}}<span class="tag">{{.SelectedServer}}</span>{{end}}
         {{if .FetchedAt}}<span>Fetched: {{.FetchedAt}}</span>{{end}}
       </div>
@@ -90,7 +93,37 @@
     <div id="streamBanner" class="banner error" hidden></div>
 
     <pre id="log" class="console log-console">{{.Log}}</pre>
+    {{if .UsingLogURL}}
+    <p class="hint">This service's logs are fetched over HTTP from an admin-configured Log URL (see <code>/admin/production</code>), not from Docker. "Tail" shows the last chunk of the file by size, not by line count, and Since (time filtering) is not available for this source. Live follows new bytes appended to the file, polled every few seconds (not a true real-time stream).</p>
+    {{else}}
     <p class="hint">Logs are fetched directly on demand from Docker and are not stored on this web server. Live streams stop automatically after 10 minutes.</p>
+    {{end}}
+  </section>
+
+  <section class="panel">
+    <h2>Browse / Search</h2>
+    <p class="hint">Look through a wide time range (hours, tens of thousands of lines) for a keyword, without
+      loading the whole range into the browser - only matching lines are ever transferred, same idea as
+      <code>docker logs --since ... --until ... | grep -i &lt;keyword&gt;</code>.
+      {{if not .SupportsTimeRange}}This service's logs come from a Log URL (HTTP file, not Docker), so the time
+      range below doesn't apply here - only the keyword filter is used, scanning from the end of the file
+      backward.{{end}}</p>
+    <form id="searchForm" class="bookform" onsubmit="return false;">
+      {{if .SupportsTimeRange}}
+      <label>From <input type="datetime-local" id="searchFrom"></label>
+      <label>To <input type="datetime-local" id="searchTo"></label>
+      {{end}}
+      <label>Keyword <input type="text" id="searchQuery" placeholder="e.g. failed" autocomplete="off"></label>
+      <button type="button" id="searchBtn" class="btn small">Search</button>
+      <span id="searchStatus" class="hint"></span>
+    </form>
+    <div id="searchBanner" class="banner error" hidden></div>
+    <div id="vscroll" class="vscroll" hidden>
+      <div id="vscrollSpacer" class="vscroll-spacer">
+        <div id="vscrollViewport" class="vscroll-viewport"></div>
+      </div>
+    </div>
+    <p id="searchEmpty" class="empty" hidden>No matching lines. Try a different keyword or a wider time range.</p>
   </section>
   {{else}}
   <section class="panel">
@@ -221,6 +254,133 @@
   window.addEventListener('beforeunload', function () { if (es) es.close(); });
   window.addEventListener('pagehide', function () { if (es) es.close(); });
   renderLines();
+})();
+</script>
+
+<script>
+// "Browse / Search" panel: fetches only matching lines from /logs/search
+// (server-side time range + keyword filtering - see handleLogsSearch) and
+// renders them with a virtual scroller, so a 50,000-line result set never
+// creates more than a couple hundred DOM nodes at once (this is what made
+// the plain "Live" view crash the browser tab on a busy env: it rendered
+// every line as real DOM/text content with no limit).
+(function () {
+  var searchURL = {{if .SearchURL}}"{{.SearchURL}}"{{else}}""{{end}};
+  var searchBtn = document.getElementById('searchBtn');
+  if (!searchBtn || !searchURL) return;
+
+  var fromInput = document.getElementById('searchFrom');
+  var toInput = document.getElementById('searchTo');
+  var queryInput = document.getElementById('searchQuery');
+  var statusEl = document.getElementById('searchStatus');
+  var bannerEl = document.getElementById('searchBanner');
+  var emptyEl = document.getElementById('searchEmpty');
+  var vscroll = document.getElementById('vscroll');
+  var spacer = document.getElementById('vscrollSpacer');
+  var viewport = document.getElementById('vscrollViewport');
+
+  var ROW_HEIGHT = 20; // px, must match .vscroll-row line-height in CSS
+  var OVERSCAN = 10;   // extra rows rendered above/below the viewport
+  var lines = [];       // all matched lines for the current search, oldest first
+
+  function showBanner(msg) {
+    bannerEl.textContent = msg;
+    bannerEl.hidden = !msg;
+  }
+
+  // datetime-local has no timezone; the browser's own local time is what the
+  // user sees and expects "16:00" to mean, so send it with the browser's UTC
+  // offset attached - the server only requires valid RFC3339 (see
+  // discovery.ValidLogTimestamp), not any specific zone.
+  function toRFC3339(localValue) {
+    if (!localValue) return '';
+    var d = new Date(localValue);
+    if (isNaN(d.getTime())) return '';
+    return d.toISOString();
+  }
+
+  function renderVisible() {
+    var scrollTop = vscroll.scrollTop;
+    var viewportH = vscroll.clientHeight;
+    var first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+    var count = Math.ceil(viewportH / ROW_HEIGHT) + OVERSCAN * 2;
+    var last = Math.min(lines.length, first + count);
+
+    viewport.style.transform = 'translateY(' + (first * ROW_HEIGHT) + 'px)';
+    var html = '';
+    for (var i = first; i < last; i++) {
+      html += '<div class="vscroll-row">' + escapeHTML(lines[i]) + '</div>';
+    }
+    viewport.innerHTML = html;
+  }
+
+  function escapeHTML(s) {
+    var div = document.createElement('div');
+    div.textContent = s;
+    return div.innerHTML;
+  }
+
+  function setLines(newLines) {
+    lines = newLines;
+    spacer.style.height = (lines.length * ROW_HEIGHT) + 'px';
+    vscroll.scrollTop = 0;
+    renderVisible();
+  }
+
+  var scrollScheduled = false;
+  vscroll && vscroll.addEventListener('scroll', function () {
+    if (scrollScheduled) return;
+    scrollScheduled = true;
+    requestAnimationFrame(function () { scrollScheduled = false; renderVisible(); });
+  });
+  window.addEventListener('resize', function () { if (!vscroll.hidden) renderVisible(); });
+
+  function runSearch() {
+    var params = new URLSearchParams();
+    if (fromInput && fromInput.value) params.set('from', toRFC3339(fromInput.value));
+    if (toInput && toInput.value) params.set('to', toRFC3339(toInput.value));
+    if (queryInput && queryInput.value) params.set('q', queryInput.value);
+
+    showBanner('');
+    emptyEl.hidden = true;
+    statusEl.textContent = 'Searching...';
+    searchBtn.disabled = true;
+
+    fetch(searchURL + '&' + params.toString())
+      .then(function (r) { return r.json().then(function (body) { return { ok: r.ok, body: body }; }); })
+      .then(function (res) {
+        searchBtn.disabled = false;
+        if (!res.ok || res.body.error) {
+          vscroll.hidden = true;
+          statusEl.textContent = '';
+          showBanner((res.body && res.body.error) || 'Search failed.');
+          return;
+        }
+        statusEl.textContent = res.body.matches + ' matching line' + (res.body.matches === 1 ? '' : 's') +
+          (res.body.truncated ? ' (truncated - narrow the time range or keyword for complete results)' : '');
+        if (!res.body.lines || res.body.lines.length === 0) {
+          vscroll.hidden = true;
+          emptyEl.hidden = false;
+          return;
+        }
+        emptyEl.hidden = true;
+        vscroll.hidden = false;
+        setLines(res.body.lines);
+      })
+      .catch(function (err) {
+        searchBtn.disabled = false;
+        statusEl.textContent = '';
+        vscroll.hidden = true;
+        showBanner('Search failed: ' + err.message);
+      });
+  }
+
+  searchBtn.addEventListener('click', runSearch);
+  if (queryInput) {
+    queryInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') runSearch();
+    });
+  }
 })();
 </script>
 </body>

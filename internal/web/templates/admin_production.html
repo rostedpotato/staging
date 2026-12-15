@@ -34,6 +34,14 @@
         URL(s) you enter (must answer like <code>/actuator/info</code>: HTTP 2xx, optional
         <code>{"build":{"version":"..."}}</code> body for the version shown). Use this for a host reached
         over a different network (e.g. ZeroTier) or with no fixed port.</li>
+      <li><b>Log URL</b> (any category) — paste a raw-log-text fetch URL per service for an env whose logs
+        this platform can't read via <code>docker logs</code> at all, e.g. a custom systemd/VM env
+        (<code>0eu</code>) or a staging env on its own VM (<code>development-07</code>). Point it at an
+        endpoint that serves the log file as plain text and honors an HTTP <code>Range</code> header for
+        tailing (e.g. an nginx <code>location</code> you add on that host with <code>alias</code> to the log
+        file, guarded by the shared token below) — <b>not</b> the live Docker container's own log, since there
+        usually isn't one reachable from this platform's host. Leave blank to keep using
+        <code>docker logs</code>/SSH as normal.</li>
     </ul>
     <p class="hint"><b>Deploy:</b> once created, the env name appears in the Deploy page's slot list under
       its category and deploys through the exact same Jenkins job as staging
@@ -62,6 +70,9 @@
           <input type="number" name="port_{{.}}" min="1" max="65535" placeholder="e.g. 9005">
           <label class="svc-check-mode"><input type="radio" name="mode_{{.}}" value="manual"> Manual (full URL)</label>
           <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.0.201:30007/actuator/info">
+          <label>Log URL (optional)
+            <input type="url" name="logurl_{{.}}" placeholder="https://pos-staging-07.pos-parkee.local/_internal/logs/{{.}}/app.log">
+          </label>
         </fieldset>
         {{end}}
       </div>
@@ -70,22 +81,30 @@
         <label>{{.}} probe URL
           <input type="url" name="probeurl_{{.}}" placeholder="http://10.20.3.135:9005/actuator/info">
         </label>
+        <label>{{.}} Log URL (optional)
+          <input type="url" name="logurl_{{.}}" placeholder="https://server-0eu.example/_internal/logs/{{.}}/app.log">
+        </label>
         {{end}}
       </div>
       <label>wbo probe URL (details.json)
         <input type="url" name="probeurl_wbo" placeholder="https://0eu.pos-parkee.local/details.json">
       </label>
+      <label>wbo Log URL (optional)
+        <input type="url" name="logurl_wbo" placeholder="https://0eu.pos-parkee.local/_internal/logs/wbo/access.log">
+      </label>
       <button type="submit" class="btn">Create environment</button>
     </form>
     <p class="hint">For Staging / Staging Automation, pick Auto or Manual per service — the field group
       shown depends on the chosen category. The <b>wbo</b> URL is always a manual full URL, for every
-      category (there is no default host for the web backoffice's details.json check).</p>
+      category (there is no default host for the web backoffice's details.json check). <b>Log URL</b> is
+      independent of Auto/Manual health-check mode and optional for every service in every category —
+      fill it in only when this platform has no other way to read that service's logs.</p>
   </section>
 
   <section class="panel">
     <h2>Existing environments</h2>
     <table class="audit">
-      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Action</th></tr></thead>
+      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Log URLs</th><th>Action</th></tr></thead>
       <tbody>
         {{range .Envs}}
         {{$env := .}}
@@ -100,6 +119,10 @@
             </td>
           {{end}}
           <td class="hint">{{index .ProbeURLs "wbo"}}</td>
+          <td class="hint">
+            {{range $.Services}}{{if index $env.LogURLs .}}<div>{{.}}: {{index $env.LogURLs .}}</div>{{end}}{{end}}
+            {{if index .LogURLs "wbo"}}<div>wbo: {{index .LogURLs "wbo"}}</div>{{end}}
+          </td>
           <td class="actions">
             <details>
               <summary class="btn small">Edit</summary>
@@ -107,8 +130,12 @@
                 <input type="hidden" name="name" value="{{.Name}}">
                 {{if eq .Server "production"}}
                   {{range $.Services}}
-                  <label>{{.}} probe URL
-                    <input type="url" name="probeurl_{{.}}" value="{{index $env.ProbeURLs .}}" placeholder="http://10.20.3.135:9005/actuator/info">
+                  {{$svc := .}}
+                  <label>{{$svc}} probe URL
+                    <input type="url" name="probeurl_{{$svc}}" value="{{index $env.ProbeURLs $svc}}" placeholder="http://10.20.3.135:9005/actuator/info">
+                  </label>
+                  <label>{{$svc}} Log URL (optional)
+                    <input type="url" name="logurl_{{$svc}}" value="{{index $env.LogURLs $svc}}" placeholder="https://server-0eu.example/_internal/logs/{{$svc}}/app.log">
                   </label>
                   {{end}}
                 {{else}}
@@ -121,11 +148,17 @@
                     <input type="number" name="port_{{$svc}}" value="{{index $env.Ports $svc}}" min="1" max="65535">
                     <label class="svc-check-mode"><input type="radio" name="mode_{{$svc}}" value="manual" {{if $url}}checked{{end}}> Manual (full URL)</label>
                     <input type="url" name="probeurl_{{$svc}}" value="{{$url}}" placeholder="http://10.20.0.201:30007/actuator/info">
+                    <label>Log URL (optional)
+                      <input type="url" name="logurl_{{$svc}}" value="{{index $env.LogURLs $svc}}" placeholder="https://pos-staging-07.pos-parkee.local/_internal/logs/{{$svc}}/app.log">
+                    </label>
                   </fieldset>
                   {{end}}
                 {{end}}
                 <label>wbo probe URL
                   <input type="url" name="probeurl_wbo" value="{{index $env.ProbeURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/details.json">
+                </label>
+                <label>wbo Log URL (optional)
+                  <input type="url" name="logurl_wbo" value="{{index $env.LogURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/_internal/logs/wbo/access.log">
                 </label>
                 <button type="submit" class="btn small">Save</button>
               </form>

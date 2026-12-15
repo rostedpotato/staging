@@ -38,6 +38,13 @@ type Environment struct {
 	// service name (plus the special key "wbo"). Empty for staging/automation
 	// envs, which are checked by port/docker discovery instead.
 	ProbeURLs map[string]string
+	// LogURLs holds a raw-log-text fetch URL per service, for any env/category
+	// whose logs this platform can't read via `docker logs` (e.g. a custom
+	// systemd/VM env like "0eu", or a staging env living on its own VM like
+	// "development-07"). Admin-managed via /admin/production's "Log URL"
+	// field. Empty for a normal docker-discovered service, which keeps using
+	// `docker logs`/SSH instead. See discovery.FetchHTTPLogTail.
+	LogURLs   map[string]string
 	FirstSeen string
 	LastSeen  string
 }
@@ -54,7 +61,7 @@ type EnvChange struct {
 // ListEnvironments returns envs ordered by server then name. If server is
 // non-empty, only that server's envs are returned.
 func (s *Store) ListEnvironments(server string) ([]Environment, error) {
-	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, first_seen, last_seen FROM environments`
+	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, log_urls, first_seen, last_seen FROM environments`
 	var args []any
 	if server != "" {
 		q += ` WHERE server = ?`
@@ -69,8 +76,8 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 	var out []Environment
 	for rows.Next() {
 		var e Environment
-		var ports, changed, probeURLs string
-		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &e.FirstSeen, &e.LastSeen); err != nil {
+		var ports, changed, probeURLs, logURLs string
+		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &logURLs, &e.FirstSeen, &e.LastSeen); err != nil {
 			return nil, err
 		}
 		e.DesiredChangedAt = parseTime(changed)
@@ -78,6 +85,8 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 		_ = json.Unmarshal([]byte(ports), &e.Ports)
 		e.ProbeURLs = map[string]string{}
 		_ = json.Unmarshal([]byte(probeURLs), &e.ProbeURLs)
+		e.LogURLs = map[string]string{}
+		_ = json.Unmarshal([]byte(logURLs), &e.LogURLs)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -248,6 +257,14 @@ func validServer(server string) bool {
 // category is simply unused by discovery), so switching a manually-added
 // env's category later never loses previously entered values.
 func (s *Store) CreateManualEnv(name, server string, ports map[string]int, probeURLs map[string]string) error {
+	return s.CreateManualEnvWithLogs(name, server, ports, probeURLs, nil)
+}
+
+// CreateManualEnvWithLogs is CreateManualEnv plus logURLs: a raw-log-text
+// fetch URL per service (see Environment.LogURLs), for any category whose
+// logs this platform can't read via `docker logs` (a custom systemd/VM env
+// like "0eu", or a staging env on its own VM like "development-07").
+func (s *Store) CreateManualEnvWithLogs(name, server string, ports map[string]int, probeURLs, logURLs map[string]string) error {
 	if !validServer(server) {
 		return fmt.Errorf("invalid server %q", server)
 	}
@@ -257,6 +274,9 @@ func (s *Store) CreateManualEnv(name, server string, ports map[string]int, probe
 	if probeURLs == nil {
 		probeURLs = map[string]string{}
 	}
+	if logURLs == nil {
+		logURLs = map[string]string{}
+	}
 	portsRaw, err := json.Marshal(ports)
 	if err != nil {
 		return err
@@ -265,11 +285,15 @@ func (s *Store) CreateManualEnv(name, server string, ports map[string]int, probe
 	if err != nil {
 		return err
 	}
+	logRaw, err := json.Marshal(logURLs)
+	if err != nil {
+		return err
+	}
 	now := nowUTC()
 	_, err = s.db.Exec(`
-		INSERT INTO environments (name, server, ports, status, probe_urls, first_seen, last_seen, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		name, server, string(portsRaw), EnvActive, string(probeRaw), now, now, now)
+		INSERT INTO environments (name, server, ports, status, probe_urls, log_urls, first_seen, last_seen, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, server, string(portsRaw), EnvActive, string(probeRaw), string(logRaw), now, now, now)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return ErrEnvExists
 	}
@@ -296,6 +320,30 @@ func (s *Store) UpdateProbeURLs(name string, probeURLs map[string]string) error 
 	}
 	now := nowUTC()
 	res, err := s.db.Exec(`UPDATE environments SET probe_urls = ?, updated_at = ? WHERE name = ?`,
+		string(raw), now, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("unknown env " + name)
+	}
+	return nil
+}
+
+// UpdateLogURLs replaces the stored raw-log-text fetch URLs for an env (see
+// Environment.LogURLs). Harmless to call on any env/category - the /logs
+// page simply falls back to normal docker logs/SSH for a service with no
+// entry here.
+func (s *Store) UpdateLogURLs(name string, logURLs map[string]string) error {
+	if logURLs == nil {
+		logURLs = map[string]string{}
+	}
+	raw, err := json.Marshal(logURLs)
+	if err != nil {
+		return err
+	}
+	now := nowUTC()
+	res, err := s.db.Exec(`UPDATE environments SET log_urls = ?, updated_at = ? WHERE name = ?`,
 		string(raw), now, name)
 	if err != nil {
 		return err

@@ -146,3 +146,62 @@ func TestAdminProduction_CreateStagingCategory(t *testing.T) {
 		t.Fatalf("expected error redirect for invalid port, got %s", loc)
 	}
 }
+
+// A "Log URL" (see /admin/production's per-service field) is independent of
+// the category and of the Auto/Manual probe mode - it can be set for any
+// service in any category (e.g. a custom env like "0eu", or a staging env on
+// its own VM like "development-07") and is shown back on the page.
+func TestAdminProduction_LogURLs(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	resp := post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":             {"development-07"},
+		"server":           {store.ServerStaging},
+		"port_watersheep":  {"9014"},
+		"logurl_fisherman": {"https://pos-staging-07.pos-parkee.local/_internal/logs/fisherman/agent-webhook.log"},
+	})
+	resp.Body.Close()
+
+	env, err := st.GetEnvironment("development-07")
+	if err != nil || env == nil {
+		t.Fatalf("env not created: %v, %+v", err, env)
+	}
+	want := "https://pos-staging-07.pos-parkee.local/_internal/logs/fisherman/agent-webhook.log"
+	if env.LogURLs["fisherman"] != want {
+		t.Fatalf("log url not stored: %+v", env.LogURLs)
+	}
+
+	// Shown back on the admin page.
+	page := body(t, admin, ts.URL+"/admin/production")
+	if !strings.Contains(page, want) {
+		t.Fatalf("expected log url to be shown on the page")
+	}
+
+	// Update replaces it.
+	resp = post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":             {"development-07"},
+		"port_watersheep":  {"9014"},
+		"logurl_fisherman": {"https://pos-staging-07.pos-parkee.local/_internal/logs/fisherman/new.log"},
+	})
+	resp.Body.Close()
+	env, _ = st.GetEnvironment("development-07")
+	if env.LogURLs["fisherman"] != "https://pos-staging-07.pos-parkee.local/_internal/logs/fisherman/new.log" {
+		t.Fatalf("log url not updated: %+v", env.LogURLs)
+	}
+
+	// Invalid log url is rejected.
+	resp = post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":             {"bad-logurl"},
+		"server":           {store.ServerStaging},
+		"logurl_fisherman": {"not-a-url"},
+	})
+	loc := resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect for invalid log url, got %s", loc)
+	}
+	if e, _ := st.GetEnvironment("bad-logurl"); e != nil {
+		t.Fatalf("env should not have been created with an invalid log url")
+	}
+}

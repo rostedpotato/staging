@@ -42,10 +42,12 @@ func (d *Discoverer) StatusStaging(ctx context.Context, envs []store.Environment
 		dir := filepath.Join(d.cfg.AppRoot, d.cfg.SlotDirPrefix+e.Name)
 		repoDir := filepath.Join(dir, d.cfg.RepoSubdir)
 		branch, commit, commitTime, version := gitInfo(ctx, repoDir)
-		services := d.portServices(e.Ports, e.ProbeURLs)
+		services := d.portServices(e.Ports, e.ProbeURLs, e.LogURLs)
 		for i := range services {
 			// A manually overridden service (checked by URL, not a local
-			// container) has no real container to show a log link for.
+			// container) has no real container to show a log link for -
+			// unless an admin also configured a LogURL for it, read over
+			// HTTP instead (see /admin/production's "Log URL" field).
 			if services[i].ProbeURL != "" {
 				services[i].noLogs = true
 				continue
@@ -61,6 +63,7 @@ func (d *Discoverer) StatusStaging(ctx context.Context, envs []store.Environment
 			}
 		}
 		wbo := newWBOService(wboURLs)
+		wbo.LogURL = e.LogURLs[wboProbeKey]
 		if len(wbo.wboURLs) == 0 && broken > 0 {
 			wbo.Status = fmt.Sprintf("no WBO url: %d nginx config link(s) in %s are unreadable (mount /etc/nginx/sites-available too)", broken, d.cfg.NginxSitesDir)
 		}

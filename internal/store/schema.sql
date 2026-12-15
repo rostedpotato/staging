@@ -141,6 +141,11 @@ CREATE TABLE IF NOT EXISTS environments (
     -- Admin-managed via /admin/production (no docker/SSH discovery for these).
     -- Existing DBs get this column from Open() (ensureColumn).
     probe_urls TEXT NOT NULL DEFAULT '{}',
+    -- Raw-log-text fetch URLs, keyed by service name, for a service whose
+    -- logs this platform can't read via `docker logs` (any category) - see
+    -- /admin/production's "Log URL" field and discovery.FetchHTTPLogTail.
+    -- Existing DBs get this column from Open() (ensureColumn).
+    log_urls TEXT NOT NULL DEFAULT '{}',
     first_seen TEXT NOT NULL,
     last_seen  TEXT NOT NULL,
     updated_at TEXT NOT NULL
