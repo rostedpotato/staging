@@ -247,6 +247,13 @@ func (d *Discoverer) buildSearchCmd(ctx context.Context, server, env, service st
 // is the concept behind "browse 50,000 lines from 16:00-17:00 for the word
 // failed": Docker does the time filtering, this does the keyword filtering,
 // and only matches ever reach the caller.
+//
+// --until is NOT trusted blindly: some Docker Engine/API versions silently
+// ignore it (accept the flag, filter nothing) instead of erroring, which
+// would otherwise make a "16:00-17:00" search quietly return the entire
+// log. The line's own --timestamps-added RFC3339Nano prefix is parsed and
+// re-checked against [From, To] here before the line is considered at all,
+// so correctness never depends on the remote Docker version/behavior.
 func (d *Discoverer) Search(ctx context.Context, server, env, service string, auto config.Automation, opts LogSearchOptions) (LogSearchResult, error) {
 	runCtx, cancel := context.WithTimeout(ctx, logSearchTimeout)
 	defer cancel()
@@ -255,6 +262,18 @@ func (d *Discoverer) Search(ctx context.Context, server, env, service string, au
 	if err != nil {
 		return LogSearchResult{}, err
 	}
+
+	from := opts.From
+	if from == "" {
+		from = time.Now().Add(-DefaultSearchWindow).UTC().Format(time.RFC3339)
+	}
+	fromT, _ := time.Parse(time.RFC3339, from)
+	var toT time.Time
+	hasTo := opts.To != ""
+	if hasTo {
+		toT, _ = time.Parse(time.RFC3339, opts.To)
+	}
+
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return LogSearchResult{}, err
@@ -280,7 +299,17 @@ func (d *Discoverer) Search(ctx context.Context, server, env, service string, au
 			continue
 		}
 		lastLine = raw
-		line := stripDockerTimestamp(raw)
+		ts, line := splitDockerTimestamp(raw)
+		// Re-check the time range ourselves instead of trusting --since/
+		// --until to have actually filtered anything (see doc comment).
+		if !ts.IsZero() {
+			if ts.Before(fromT) {
+				continue
+			}
+			if hasTo && ts.After(toT) {
+				continue
+			}
+		}
 		if query != "" && !strings.Contains(strings.ToLower(line), query) {
 			continue
 		}
@@ -311,20 +340,27 @@ func (d *Discoverer) Search(ctx context.Context, server, env, service string, au
 	return result, nil
 }
 
-// stripDockerTimestamp removes the RFC3339Nano prefix `docker logs
-// --timestamps` adds to every line (e.g. "2026-12-15T09:00:00.123456789Z ").
-// Search() uses --timestamps only to let Docker filter by time server-side;
-// the app's own log lines already carry their own human timestamp, so the
-// Docker-added one is just noise once filtering is done.
-func stripDockerTimestamp(line string) string {
+// splitDockerTimestamp splits off and parses the RFC3339Nano prefix `docker
+// logs --timestamps` adds to every line (e.g.
+// "2026-12-15T09:00:00.123456789Z the app's own log line here"), returning
+// the parsed time and the rest of the line. --timestamps is added so
+// Search() can re-check each line's time against (From, To) itself (see
+// Search's doc comment on why --since/--until alone isn't trusted); the
+// app's own log lines already carry their own human timestamp, so the
+// Docker-added one is just noise once filtering is done and is always
+// stripped from the returned line. If the line has no valid timestamp
+// prefix (unexpected, but shouldn't happen with --timestamps), the zero
+// Time is returned alongside the original, unmodified line.
+func splitDockerTimestamp(line string) (time.Time, string) {
 	sp := strings.IndexByte(line, ' ')
 	if sp <= 0 {
-		return line
+		return time.Time{}, line
 	}
-	if _, err := time.Parse(time.RFC3339Nano, line[:sp]); err != nil {
-		return line
+	ts, err := time.Parse(time.RFC3339Nano, line[:sp])
+	if err != nil {
+		return time.Time{}, line
 	}
-	return line[sp+1:]
+	return ts, line[sp+1:]
 }
 
 func formatLogExecErr(server, container string, auto config.Automation, waitErr error, detail string) error {

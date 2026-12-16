@@ -129,16 +129,54 @@ func TestSearch_TruncatesAtMaxMatches(t *testing.T) {
 	}
 }
 
-func TestStripDockerTimestamp(t *testing.T) {
+func TestSplitDockerTimestamp(t *testing.T) {
 	cases := map[string]string{
 		"2026-12-15T09:00:00.123456789Z hello world": "hello world",
 		"no timestamp here at all":                   "no timestamp here at all",
 		"":                                           "",
 	}
 	for in, want := range cases {
-		if got := stripDockerTimestamp(in); got != want {
-			t.Fatalf("stripDockerTimestamp(%q) = %q, want %q", in, got, want)
+		ts, line := splitDockerTimestamp(in)
+		if line != want {
+			t.Fatalf("splitDockerTimestamp(%q) line = %q, want %q", in, line, want)
 		}
+		hasTS := strings.HasPrefix(in, "2026-")
+		if hasTS && ts.IsZero() {
+			t.Fatalf("splitDockerTimestamp(%q) expected a parsed timestamp", in)
+		}
+		if !hasTS && !ts.IsZero() {
+			t.Fatalf("splitDockerTimestamp(%q) expected a zero timestamp, got %v", in, ts)
+		}
+	}
+}
+
+// Search() must re-check each line's own timestamp against (From, To) even
+// if Docker's --since/--until silently filtered nothing (some Engine/API
+// versions do this) - lines outside the requested range must never be
+// returned as "matches".
+func TestSearch_ReappliesTimeRangeRegardlessOfDockerFiltering(t *testing.T) {
+	// Simulate a Docker that ignored --since/--until and returned everything,
+	// including lines well outside [From, To].
+	output := strings.Join([]string{
+		"2026-12-15T07:00:00.000000000Z too early, outside range",
+		"2026-12-15T09:05:00.000000000Z inside range: payment failed",
+		"2026-12-15T11:00:00.000000000Z too late, outside range",
+	}, "\n")
+	bin, _ := fakeLogsBin(t, output)
+	d := newTestDisc(bin)
+
+	result, err := d.Search(context.Background(), store.ServerStaging, "dev-04", "fisherman", config.Automation{}, LogSearchOptions{
+		From: "2026-12-15T08:00:00Z",
+		To:   "2026-12-15T10:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Matches != 1 {
+		t.Fatalf("want exactly 1 line inside the range, got %d: %+v", result.Matches, result.Lines)
+	}
+	if !strings.Contains(result.Lines[0], "inside range") {
+		t.Fatalf("unexpected line returned: %q", result.Lines[0])
 	}
 }
 
