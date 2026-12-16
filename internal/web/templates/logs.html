@@ -148,22 +148,63 @@
   var streamBanner = document.getElementById('streamBanner');
   var streamURL = {{if .StreamURL}}"{{.StreamURL}}"{{else}}""{{end}};
 
+  // Caps that keep a busy service (e.g. fisherman, whose OkHttpClient
+  // logging can dump a full HTTP request/response as dozens of lines, or
+  // TapperFilter as one single line of tens/hundreds of KB) from ever
+  // growing the DOM/memory enough to get the tab killed by the OS
+  // ("Aw, Snap! Error code: 5" is a renderer OOM-kill, not a server crash):
+  // - MAX_LIVE_LINES bounds how many lines are kept at all (oldest drop off).
+  // - MAX_LINE_DISPLAY_CHARS bounds how much of any ONE line is rendered;
+  //   the full line is still kept in memory (for Copy/search), just not
+  //   fully painted to the DOM, since a single multi-hundred-KB line is
+  //   exactly what crashed the tab before even 2000 "lines" were reached.
+  // - Incoming lines are batched and painted at most every RENDER_THROTTLE_MS
+  //   instead of rebuilding the whole view on every single SSE event, so a
+  //   burst of lines (e.g. one logged HTTP call = 20+ lines at once) costs
+  //   one render, not 20.
   var MAX_LIVE_LINES = 2000;
+  var MAX_LINE_DISPLAY_CHARS = 4000;
+  var RENDER_THROTTLE_MS = 150;
+
   var initial = logEl.textContent;
   var allLines = initial ? initial.replace(/\n$/, '').split('\n') : [];
   var es = null;
   var streaming = false;
+  var renderPending = false;
+  var renderTimer = null;
+
+  function displayLine(l) {
+    if (l.length > MAX_LINE_DISPLAY_CHARS) {
+      return l.slice(0, MAX_LINE_DISPLAY_CHARS) + '\u2026 [' + (l.length - MAX_LINE_DISPLAY_CHARS) + ' more chars - see Download for the full line]';
+    }
+    return l;
+  }
 
   function renderLines() {
+    renderPending = false;
     var q = filterInput ? filterInput.value.toLowerCase() : '';
     var shown = q ? allLines.filter(function (l) { return l.toLowerCase().indexOf(q) !== -1; }) : allLines;
-    logEl.textContent = shown.join('\n') + (shown.length ? '\n' : '');
+    var text = '';
+    for (var i = 0; i < shown.length; i++) {
+      text += displayLine(shown[i]) + '\n';
+    }
+    logEl.textContent = text;
     if (lineCount) {
       lineCount.textContent = q ? (shown.length + ' / ' + allLines.length + ' lines') : (allLines.length + ' lines');
     }
     if (scrollToggle && scrollToggle.checked) {
       logEl.scrollTop = logEl.scrollHeight;
     }
+  }
+
+  // scheduleRender coalesces many rapid pushLines() calls (a single logged
+  // HTTP call can emit 20+ SSE events within milliseconds) into one DOM
+  // update at most every RENDER_THROTTLE_MS, instead of one full rebuild per
+  // line - this is the main fix for the crash, independent of line length.
+  function scheduleRender() {
+    if (renderPending) return;
+    renderPending = true;
+    renderTimer = setTimeout(renderLines, RENDER_THROTTLE_MS);
   }
 
   function setStatus(state, text) {
@@ -181,6 +222,10 @@
     if (es) {
       es.close();
       es = null;
+    }
+    if (renderTimer) {
+      clearTimeout(renderTimer);
+      renderTimer = null;
     }
     streaming = false;
     if (liveBtn) liveBtn.textContent = 'Start live';
@@ -205,7 +250,7 @@
       if (allLines.length > MAX_LIVE_LINES) {
         allLines = allLines.slice(allLines.length - MAX_LIVE_LINES);
       }
-      renderLines();
+      scheduleRender();
     });
     es.addEventListener('done', function (e) {
       stopStream('Ended');
@@ -242,7 +287,9 @@
   }
   if (copyBtn) {
     copyBtn.addEventListener('click', function () {
-      var text = logEl.textContent;
+      // Copies the FULL lines (not the display-truncated version), so
+      // truncation above only affects what's painted, never what's copied.
+      var text = allLines.join('\n');
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(text).then(function () {
         copyBtn.textContent = 'Copied';
