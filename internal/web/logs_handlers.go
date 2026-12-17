@@ -21,6 +21,7 @@ type logsPage struct {
 	IsAdmin         bool
 	StagingEnvs     []string
 	AutomationEnvs  []string
+	ProductionEnvs  []string
 	Services        []string
 	SelectedEnv     string
 	SelectedServer  string
@@ -169,6 +170,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		IsAdmin:         u.IsAdmin(),
 		StagingEnvs:     s.envNames(store.ServerStaging),
 		AutomationEnvs:  s.envNames(store.ServerAutomation),
+		ProductionEnvs:  s.envNames(store.ServerProduction),
 		Services:        services,
 		SelectedEnv:     selectedEnv,
 		SelectedService: selectedService,
