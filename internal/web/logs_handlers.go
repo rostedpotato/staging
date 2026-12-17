@@ -41,67 +41,81 @@ type logsPage struct {
 	// instead of docker/SSH - Since (time filtering) doesn't apply to it, and
 	// Tail means "last N KB" instead of "last N lines".
 	UsingLogURL bool
+	// UsingLogSSHPath is the same idea as UsingLogURL, for a service read
+	// directly over SSH (see store.Environment.LogSSHPaths /
+	// /admin/production's "Log Path (SSH)" field) instead of HTTP or
+	// docker/SSH-docker.
+	UsingLogSSHPath bool
 	// SearchURL is the base URL the "Browse / Search" panel's JS calls (with
 	// from/to/q query params added client-side) - see handleLogsSearch. Empty
 	// (panel hidden) until an env+service is selected.
 	SearchURL string
-	// SupportsTimeRange is false for a Log URL source: a plain HTTP file has
-	// no per-line timestamp metadata to filter by server-side (see
-	// discovery.SearchHTTPLog), so only the keyword field makes sense.
+	// SupportsTimeRange is false for a Log URL or Log Path (SSH) source: a
+	// plain file has no per-line timestamp metadata to filter by
+	// server-side (see discovery.SearchHTTPLog/SearchSSHLog), so only the
+	// keyword field makes sense.
 	SupportsTimeRange bool
 }
 
 func (s *Server) resolveLogTarget(envName, serviceName string) (*store.Environment, string, error) {
-	env, svc, _, err := s.resolveLogTargetWithURL(envName, serviceName)
+	env, svc, _, _, err := s.resolveLogTargetWithURL(envName, serviceName)
 	return env, svc, err
 }
 
 // resolveLogTargetWithURL is resolveLogTarget plus the service's configured
 // Log URL (see store.Environment.LogURLs / /admin/production's "Log URL"
-// field), if any. A non-empty logURL means the caller must fetch logs over
-// HTTP (see discovery.FetchHTTPLogTail) instead of docker/SSH - it takes
-// priority over every other check below (a LogURL is explicitly opted into
-// by an admin for exactly the envs/services that have no other way to read
-// logs, e.g. a custom systemd/VM env like "0eu" or a staging env on its own
-// VM like "development-07").
-func (s *Server) resolveLogTargetWithURL(envName, serviceName string) (env *store.Environment, service, logURL string, err error) {
+// field) and/or Log Path over SSH (see store.Environment.LogSSHPaths /
+// /admin/production's "Log Path (SSH)" field), if either is set. A non-empty
+// logURL means the caller must fetch logs over HTTP (see
+// discovery.FetchHTTPLogTail); a non-empty logSSHPath means over SSH
+// password auth instead (see discovery.FetchSSHLogTail) - both take
+// priority over every other check below (opted into by an admin for exactly
+// the envs/services that have no other way to read logs, e.g. a custom
+// systemd/VM env like "0eu" or a staging env on its own VM like
+// "development-07"). At most one of logURL/logSSHPath is ever non-empty
+// (logURL is checked first if an admin somehow fills both for the same
+// service).
+func (s *Server) resolveLogTargetWithURL(envName, serviceName string) (env *store.Environment, service, logURL, logSSHPath string, err error) {
 	envName = strings.TrimSpace(envName)
 	serviceName = strings.TrimSpace(serviceName)
 	if envName == "" {
-		return nil, "", "", errors.New("env is required")
+		return nil, "", "", "", errors.New("env is required")
 	}
 	env, err = s.st.GetEnvironment(envName)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", "", err
 	}
 	if env == nil || env.Status != store.EnvActive {
-		return nil, "", "", fmt.Errorf("unknown or inactive env %q", envName)
+		return nil, "", "", "", fmt.Errorf("unknown or inactive env %q", envName)
 	}
 	dbHidden, _ := s.st.HiddenSlots()
 	if s.cfg.Hidden(env.Name) || dbHidden[env.Name] {
-		return nil, "", "", fmt.Errorf("unknown or hidden env %q", envName)
+		return nil, "", "", "", fmt.Errorf("unknown or hidden env %q", envName)
 	}
 	if url := env.LogURLs[serviceName]; url != "" {
-		return env, serviceName, url, nil
+		return env, serviceName, url, "", nil
+	}
+	if path := env.LogSSHPaths[serviceName]; path != "" {
+		return env, serviceName, "", path, nil
 	}
 	// Production-like envs (see config.Production) run plain systemd
 	// services, not Docker: there is no container to read logs from. Reject
 	// here with a clear message instead of letting it fall through to
 	// ContainerName's generic "unknown server" error.
 	if env.Server == store.ServerProduction {
-		return nil, "", "", fmt.Errorf("logs are not available for production-like env %q (no Docker container on that host; configure a Log URL on /admin/production to read its logs over HTTP)", envName)
+		return nil, "", "", "", fmt.Errorf("logs are not available for production-like env %q (no Docker container on that host; configure a Log URL or Log Path (SSH) on /admin/production to read its logs)", envName)
 	}
 	if !s.disc.ValidLogService(serviceName) {
-		return nil, "", "", fmt.Errorf("logs are not available for service %q", serviceName)
+		return nil, "", "", "", fmt.Errorf("logs are not available for service %q", serviceName)
 	}
 	// A staging/automation service with a manual probe URL override (see
 	// /admin/production: used when an env's host doesn't share the usual
 	// probe host, e.g. development-07) is checked over HTTP, not a local
 	// docker container - so there is nothing for `docker logs` to read.
 	if env.ProbeURLs[serviceName] != "" {
-		return nil, "", "", fmt.Errorf("logs are not available for %q on env %q (checked by a manual probe URL, not a Docker container; configure a Log URL on /admin/production to read its logs over HTTP)", serviceName, envName)
+		return nil, "", "", "", fmt.Errorf("logs are not available for %q on env %q (checked by a manual probe URL, not a Docker container; configure a Log URL or Log Path (SSH) on /admin/production to read its logs)", serviceName, envName)
 	}
-	return env, serviceName, "", nil
+	return env, serviceName, "", "", nil
 }
 
 func parseLogOptions(r *http.Request, defaultTail, maxTail int) (discovery.LogOptions, error) {
@@ -165,7 +179,7 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if selectedEnv != "" {
-		env, svc, logURL, err := s.resolveLogTargetWithURL(selectedEnv, selectedService)
+		env, svc, logURL, logSSHPath, err := s.resolveLogTargetWithURL(selectedEnv, selectedService)
 		if err != nil {
 			data.Error = err.Error()
 		} else if optErr != nil {
@@ -173,8 +187,9 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 		} else {
 			data.SelectedServer = env.Server
 			data.UsingLogURL = logURL != ""
-			data.SupportsTimeRange = logURL == ""
-			if logURL == "" {
+			data.UsingLogSSHPath = logSSHPath != ""
+			data.SupportsTimeRange = logURL == "" && logSSHPath == ""
+			if logURL == "" && logSSHPath == "" {
 				data.ContainerName, _ = s.disc.ContainerName(env.Server, env.Name, svc, s.cfg.Automation)
 			}
 
@@ -192,9 +207,12 @@ func (s *Server) handleLogsPage(w http.ResponseWriter, r *http.Request) {
 				var out string
 				var trunc bool
 				var fetchErr error
-				if logURL != "" {
+				switch {
+				case logURL != "":
 					out, _, fetchErr = discovery.FetchHTTPLogTail(r.Context(), logURL, s.cfg.Discovery.LogToken, discovery.LogHTTPTailDefault, 0)
-				} else {
+				case logSSHPath != "":
+					out, _, fetchErr = discovery.FetchSSHLogTail(r.Context(), s.cfg.Production.SSH, logSSHPath, discovery.LogSSHTailDefault, 0)
+				default:
 					out, trunc, fetchErr = s.disc.FetchLogs(r.Context(), env.Server, env.Name, svc, s.cfg.Automation, opts)
 				}
 				if fetchErr != nil {
@@ -219,7 +237,7 @@ func (s *Server) handleLogsDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	env, svc, logURL, err := s.resolveLogTargetWithURL(q.Get("env"), q.Get("service"))
+	env, svc, logURL, logSSHPath, err := s.resolveLogTargetWithURL(q.Get("env"), q.Get("service"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -240,9 +258,12 @@ func (s *Server) handleLogsDownload(w http.ResponseWriter, r *http.Request) {
 
 	var out string
 	var trunc bool
-	if logURL != "" {
+	switch {
+	case logURL != "":
 		out, _, err = discovery.FetchHTTPLogTail(r.Context(), logURL, s.cfg.Discovery.LogToken, discovery.LogHTTPTailMax, 0)
-	} else {
+	case logSSHPath != "":
+		out, _, err = discovery.FetchSSHLogTail(r.Context(), s.cfg.Production.SSH, logSSHPath, discovery.LogSSHTailMax, 0)
+	default:
 		out, trunc, err = s.disc.FetchLogs(r.Context(), env.Server, env.Name, svc, s.cfg.Automation, opts)
 	}
 	if err != nil {
@@ -265,7 +286,7 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	env, svc, logURL, err := s.resolveLogTargetWithURL(q.Get("env"), q.Get("service"))
+	env, svc, logURL, logSSHPath, err := s.resolveLogTargetWithURL(q.Get("env"), q.Get("service"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -303,6 +324,10 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 
 	if logURL != "" {
 		s.streamHTTPLog(streamCtx, w, flusher, logURL)
+		return
+	}
+	if logSSHPath != "" {
+		s.streamSSHLog(streamCtx, w, flusher, logSSHPath)
 		return
 	}
 
@@ -411,6 +436,61 @@ func (s *Server) streamHTTPLog(ctx context.Context, w http.ResponseWriter, flush
 	}
 }
 
+// sshLogPollInterval is streamSSHLog's counterpart to httpLogPollInterval.
+// Slightly longer than the HTTP one: each poll opens a brand-new SSH
+// connection (via sshpass, see discovery.FetchSSHLogTail), which is heavier
+// than a plain HTTP request - polling too fast would load the remote host
+// and this platform's container with constant SSH handshakes for no real
+// benefit (log lines on "0eu" don't appear faster than every few seconds
+// anyway).
+const sshLogPollInterval = 5 * time.Second
+
+// streamSSHLog is handleLogsStream's branch for a service with a Log Path
+// (SSH) configured (see store.Environment.LogSSHPaths): mirrors
+// streamHTTPLog exactly, just backed by discovery.FetchSSHLogTail (password
+// SSH) instead of an HTTP Range request - there is no native follow/push
+// for a plain file over SSH either, so this simulates it by polling with a
+// growing byte offset.
+func (s *Server) streamSSHLog(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, logSSHPath string) {
+	_, offset, err := discovery.FetchSSHLogTail(ctx, s.cfg.Production.SSH, logSSHPath, 1, 0)
+	if err != nil {
+		fmt.Fprintf(w, "event: stream_error\ndata: %s\n\n", sanitizeSSE(err.Error()))
+		flusher.Flush()
+		return
+	}
+
+	ticker := time.NewTicker(sshLogPollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			text, newOffset, err := discovery.FetchSSHLogTail(ctx, s.cfg.Production.SSH, logSSHPath, discovery.LogSSHTailDefault, offset)
+			if err != nil {
+				fmt.Fprintf(w, "event: stream_error\ndata: %s\n\n", sanitizeSSE(err.Error()))
+				flusher.Flush()
+				return
+			}
+			if newOffset < offset {
+				// The file shrank (rotated/truncated) - restart from its new
+				// end instead of erroring out.
+				offset = newOffset
+				continue
+			}
+			offset = newOffset
+			for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+				if line == "" {
+					continue
+				}
+				fmt.Fprintf(w, "event: log\ndata: %s\n\n", sanitizeSSE(line))
+			}
+			flusher.Flush()
+		}
+	}
+}
+
 func sanitizeSSE(s string) string {
 	s = strings.ReplaceAll(s, "\r", "")
 	return strings.ReplaceAll(s, "\n", " ")
@@ -442,7 +522,7 @@ func (s *Server) handleLogsSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	env, svc, logURL, err := s.resolveLogTargetWithURL(q.Get("env"), q.Get("service"))
+	env, svc, logURL, logSSHPath, err := s.resolveLogTargetWithURL(q.Get("env"), q.Get("service"))
 	if err != nil {
 		writeLogsSearchError(w, http.StatusBadRequest, err)
 		return
@@ -458,9 +538,12 @@ func (s *Server) handleLogsSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var result discovery.LogSearchResult
-	if logURL != "" {
+	switch {
+	case logURL != "":
 		result, err = discovery.SearchHTTPLog(r.Context(), logURL, s.cfg.Discovery.LogToken, query)
-	} else {
+	case logSSHPath != "":
+		result, err = discovery.SearchSSHLog(r.Context(), s.cfg.Production.SSH, logSSHPath, query)
+	default:
 		opts := discovery.LogSearchOptions{
 			From:  strings.TrimSpace(q.Get("from")),
 			To:    strings.TrimSpace(q.Get("to")),

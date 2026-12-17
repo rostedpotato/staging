@@ -86,6 +86,12 @@
   },
   "production": {
     "host": "server-0eu",
+    "ssh": {
+      "host": "10.20.3.135",
+      "user": "server-0eu",
+      "password": "",
+      "port": 22
+    },
     "slots": [
       {
         "name": "0eu",

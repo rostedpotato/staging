@@ -106,6 +106,60 @@ func TestAdminProduction_CreateUpdateDelete(t *testing.T) {
 	}
 }
 
+// Log Path (SSH) (see Environment.LogSSHPaths, used for an env with no HTTP
+// log endpoint at all like "0eu") must be collected, validated, persisted
+// and updatable the same way Log URL is.
+func TestAdminProduction_LogSSHPaths(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	resp := post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":               {"0eu"},
+		"logpath_watersheep": {"/var/log/agent/watersheep/parkeews.log"},
+		"logpath_wbo":        {"/var/log/agentweebhook/agent-webhook.log"},
+	})
+	resp.Body.Close()
+
+	env, err := st.GetEnvironment("0eu")
+	if err != nil || env == nil {
+		t.Fatalf("env not created: %v, %+v", err, env)
+	}
+	if env.LogSSHPaths["watersheep"] != "/var/log/agent/watersheep/parkeews.log" {
+		t.Fatalf("log ssh path not stored: %+v", env.LogSSHPaths)
+	}
+	if env.LogSSHPaths["wbo"] != "/var/log/agentweebhook/agent-webhook.log" {
+		t.Fatalf("wbo log ssh path not stored: %+v", env.LogSSHPaths)
+	}
+
+	// A relative path is rejected.
+	resp = post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":               {"0zz"},
+		"logpath_watersheep": {"relative/path.log"},
+	})
+	loc := resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect for a relative log path, got %s", loc)
+	}
+	if e, _ := st.GetEnvironment("0zz"); e != nil {
+		t.Fatalf("env should not have been created with an invalid log path")
+	}
+
+	// Update replaces it.
+	resp = post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":               {"0eu"},
+		"logpath_watersheep": {"/var/log/agent/watersheep/new.log"},
+	})
+	resp.Body.Close()
+	env, _ = st.GetEnvironment("0eu")
+	if env.LogSSHPaths["watersheep"] != "/var/log/agent/watersheep/new.log" {
+		t.Fatalf("update did not persist: %+v", env.LogSSHPaths)
+	}
+	if env.LogSSHPaths["wbo"] != "" {
+		t.Fatalf("expected wbo log path cleared after update omitted it, got %+v", env.LogSSHPaths)
+	}
+}
+
 func TestAdminProduction_CreateStagingCategory(t *testing.T) {
 	ts, st := newTestServer(t)
 	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)

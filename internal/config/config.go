@@ -126,8 +126,43 @@ type Automation struct {
 type Production struct {
 	// Host is informational only (shown in the UI), e.g. "server-0eu".
 	Host string `json:"host"`
+	// SSH is the shared credential used to read log files directly off a
+	// production-like host over SSH (see Environment.LogSSHPaths /
+	// /admin/production's "Log Path (SSH)" field, e.g. "0eu": plain systemd
+	// services with no HTTP log endpoint at all). One set of credentials for
+	// every env/host that uses a Log Path - if different envs end up needing
+	// different users/passwords, this would need to become per-env.
+	SSH ProductionSSH `json:"ssh"`
 	// Slots lists the envs on this host.
 	Slots []ProductionSlot `json:"slots"`
+}
+
+// ProductionSSH is how discovery reads a log file directly off a
+// production-like host: `ssh <user>@<host> 'stat -c%s ...; tail -c ...'`
+// (see discovery/ssh_logs.go). Unlike AutomationSSH (key-based, BatchMode),
+// this uses password auth via the external `sshpass` binary, since the
+// production host (e.g. "0eu") doesn't have this platform's key
+// provisioned and the user asked for password auth to avoid touching that
+// host's config at all.
+type ProductionSSH struct {
+	// Host is the actual address SSH connects to, e.g. "10.20.3.135" (unlike
+	// Production.Host above, which is just a display label like "server-0eu"
+	// and may not even be resolvable from this platform's container).
+	Host string `json:"host"`
+	User string `json:"user"`
+	// Password is a SECRET. Left empty, SSH falls back to key-based auth
+	// (BatchMode=yes, same posture as AutomationSSH) instead of sshpass.
+	Password string `json:"password"`
+	Port     int    `json:"port"`
+	// Bin is the ssh binary (default "ssh").
+	Bin string `json:"bin"`
+	// SshpassBin is the sshpass binary used only when Password is set
+	// (default "sshpass").
+	SshpassBin string `json:"sshpassBin"`
+	// KnownHostsPath pins the host key, learned on first connect (separate
+	// file from Automation's, so a mismatch on one host never blocks the
+	// other). Defaults to known_hosts_production next to the database.
+	KnownHostsPath string `json:"knownHostsPath"`
 }
 
 // ProductionSlot is one env on the production-like host.
@@ -231,6 +266,18 @@ func (c *Config) withDefaults() {
 	}
 	if c.Automation.ContainerInfix == "" {
 		c.Automation.ContainerInfix = "automation-"
+	}
+	if c.Production.SSH.Port <= 0 {
+		c.Production.SSH.Port = 22
+	}
+	if c.Production.SSH.Bin == "" {
+		c.Production.SSH.Bin = "ssh"
+	}
+	if c.Production.SSH.SshpassBin == "" {
+		c.Production.SSH.SshpassBin = "sshpass"
+	}
+	if c.Production.SSH.KnownHostsPath == "" {
+		c.Production.SSH.KnownHostsPath = filepath.Join(filepath.Dir(c.DBPath), "known_hosts_production")
 	}
 	if c.Auth.SessionTTLHours <= 0 {
 		c.Auth.SessionTTLHours = 12

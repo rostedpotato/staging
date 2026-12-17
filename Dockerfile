@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/staging-platform .
 # docker CLI + git run discovery; docker-cli-compose provides `docker compose`,
 # used only to stop/start a whole env (env power page).
 FROM alpine:3.20
-RUN apk add --no-cache docker-cli docker-cli-compose git ca-certificates tzdata openssh-client
+RUN apk add --no-cache docker-cli docker-cli-compose git ca-certificates tzdata openssh-client sshpass
 WORKDIR /app
 COPY --from=build /out/staging-platform /app/staging-platform
 COPY config.example.json /app/config.example.json

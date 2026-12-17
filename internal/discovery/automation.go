@@ -21,7 +21,10 @@ func (d *Discoverer) StatusAutomation(ctx context.Context, auto config.Automatio
 		if override := e.ProbeURLs[wboProbeKey]; override != "" {
 			urls = []string{override}
 		}
-		slot := Slot{Name: e.Name, Desired: e.DesiredState, Services: append(d.portServices(e.Ports, e.ProbeURLs, e.LogURLs), newWBOService(urls))}
+		svcs := d.portServices(e.Ports, e.ProbeURLs, e.LogURLs, e.LogSSHPaths)
+		wbo := newWBOService(urls)
+		wbo.LogSSHPath = e.LogSSHPaths[wboProbeKey]
+		slot := Slot{Name: e.Name, Desired: e.DesiredState, Services: append(svcs, wbo)}
 		for _, raw := range urls {
 			if u, err := url.Parse(raw); err == nil && u.Host != "" {
 				slot.Domains = append(slot.Domains, u.Host)
@@ -44,13 +47,14 @@ func (d *Discoverer) StatusAutomation(ctx context.Context, auto config.Automatio
 // service, it is checked by curling that full URL instead - used for a
 // manually-added env whose host doesn't share the usual probe host (e.g.
 // development-07 living on a different VM/port than the rest of staging).
-// logURLs (also from /admin/production's "Log URL" field) is applied
-// independently of the health-check method: an env can be probed by port but
-// still have its logs read over HTTP, or vice versa.
-func (d *Discoverer) portServices(ports map[string]int, overrideURLs, logURLs map[string]string) []Service {
+// logURLs (also from /admin/production's "Log URL" field) and logSSHPaths
+// (the "Log Path (SSH)" field) are applied independently of the
+// health-check method: an env can be probed by port but still have its logs
+// read over HTTP or SSH, or vice versa.
+func (d *Discoverer) portServices(ports map[string]int, overrideURLs, logURLs, logSSHPaths map[string]string) []Service {
 	var out []Service
 	for _, name := range d.cfg.Services {
-		svc := Service{Name: name, Found: true, State: "down", Health: "none", LogURL: logURLs[name]}
+		svc := Service{Name: name, Found: true, State: "down", Health: "none", LogURL: logURLs[name], LogSSHPath: logSSHPaths[name]}
 		switch {
 		case overrideURLs[name] != "":
 			svc.ProbeURL = overrideURLs[name]

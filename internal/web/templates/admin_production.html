@@ -35,13 +35,18 @@
         <code>{"build":{"version":"..."}}</code> body for the version shown). Use this for a host reached
         over a different network (e.g. ZeroTier) or with no fixed port.</li>
       <li><b>Log URL</b> (any category) — paste a raw-log-text fetch URL per service for an env whose logs
-        this platform can't read via <code>docker logs</code> at all, e.g. a custom systemd/VM env
-        (<code>0eu</code>) or a staging env on its own VM (<code>development-07</code>). Point it at an
-        endpoint that serves the log file as plain text and honors an HTTP <code>Range</code> header for
-        tailing (e.g. an nginx <code>location</code> you add on that host with <code>alias</code> to the log
-        file, guarded by the shared token below) — <b>not</b> the live Docker container's own log, since there
-        usually isn't one reachable from this platform's host. Leave blank to keep using
-        <code>docker logs</code>/SSH as normal.</li>
+        this platform can't read via <code>docker logs</code> at all, e.g. a staging env on its own VM
+        (<code>development-07</code>). Point it at an endpoint that serves the log file as plain text and
+        honors an HTTP <code>Range</code> header for tailing (e.g. an nginx <code>location</code> you add on
+        that host with <code>alias</code> to the log file, guarded by the shared token below) — <b>not</b>
+        the live Docker container's own log, since there usually isn't one reachable from this platform's
+        host. Leave blank to keep using <code>docker logs</code>/SSH as normal.</li>
+      <li><b>Log Path (SSH)</b> (any category) — an absolute file path per service for an env with no HTTP
+        log endpoint at all, e.g. <code>0eu</code>'s plain systemd services
+        (<code>/var/log/agent/watersheep/parkeews.log</code>, <code>/var/log/agentweebhook/agent-webhook.log</code>).
+        Read directly over SSH using the shared password credentials in <code>production.ssh</code>
+        (config.json) — nothing needs to be installed or configured on that host itself. If a service has
+        both a Log URL and a Log Path (SSH), Log URL takes priority.</li>
     </ul>
     <p class="hint"><b>Deploy:</b> once created, the env name appears in the Deploy page's slot list under
       its category and deploys through the exact same Jenkins job as staging
@@ -73,6 +78,9 @@
           <label>Log URL (optional)
             <input type="url" name="logurl_{{.}}" placeholder="https://pos-staging-07.pos-parkee.local/_internal/logs/{{.}}/app.log">
           </label>
+          <label>Log Path (SSH, optional)
+            <input type="text" name="logpath_{{.}}" placeholder="/var/log/agent/{{.}}/app.log">
+          </label>
         </fieldset>
         {{end}}
       </div>
@@ -84,6 +92,9 @@
         <label>{{.}} Log URL (optional)
           <input type="url" name="logurl_{{.}}" placeholder="https://server-0eu.example/_internal/logs/{{.}}/app.log">
         </label>
+        <label>{{.}} Log Path (SSH, optional)
+          <input type="text" name="logpath_{{.}}" placeholder="/var/log/agent/{{.}}/app.log">
+        </label>
         {{end}}
       </div>
       <label>wbo probe URL (details.json)
@@ -92,19 +103,26 @@
       <label>wbo Log URL (optional)
         <input type="url" name="logurl_wbo" placeholder="https://0eu.pos-parkee.local/_internal/logs/wbo/access.log">
       </label>
+      <label>wbo Log Path (SSH, optional)
+        <input type="text" name="logpath_wbo" placeholder="/var/log/agentweebhook/agent-webhook.log">
+      </label>
       <button type="submit" class="btn">Create environment</button>
     </form>
     <p class="hint">For Staging / Staging Automation, pick Auto or Manual per service — the field group
       shown depends on the chosen category. The <b>wbo</b> URL is always a manual full URL, for every
-      category (there is no default host for the web backoffice's details.json check). <b>Log URL</b> is
-      independent of Auto/Manual health-check mode and optional for every service in every category —
-      fill it in only when this platform has no other way to read that service's logs.</p>
+      category (there is no default host for the web backoffice's details.json check). <b>Log URL</b> and
+      <b>Log Path (SSH)</b> are both independent of Auto/Manual health-check mode and optional for every
+      service in every category — fill in whichever one matches how that service's logs can actually be
+      read: <b>Log URL</b> for an HTTP(S) endpoint (e.g. an nginx <code>location</code>), <b>Log Path
+      (SSH)</b> for a plain absolute file path read directly over SSH using the shared
+      <code>production.ssh</code> credentials in config.json (used for <code>0eu</code>, which has no
+      HTTP log endpoint at all). If both are filled for the same service, Log URL wins.</p>
   </section>
 
   <section class="panel">
     <h2>Existing environments</h2>
     <table class="audit">
-      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Log URLs</th><th>Action</th></tr></thead>
+      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Log URLs</th><th>Log Paths (SSH)</th><th>Action</th></tr></thead>
       <tbody>
         {{range .Envs}}
         {{$env := .}}
@@ -123,6 +141,10 @@
             {{range $.Services}}{{if index $env.LogURLs .}}<div>{{.}}: {{index $env.LogURLs .}}</div>{{end}}{{end}}
             {{if index .LogURLs "wbo"}}<div>wbo: {{index .LogURLs "wbo"}}</div>{{end}}
           </td>
+          <td class="hint">
+            {{range $.Services}}{{if index $env.LogSSHPaths .}}<div>{{.}}: {{index $env.LogSSHPaths .}}</div>{{end}}{{end}}
+            {{if index .LogSSHPaths "wbo"}}<div>wbo: {{index .LogSSHPaths "wbo"}}</div>{{end}}
+          </td>
           <td class="actions">
             <details>
               <summary class="btn small">Edit</summary>
@@ -136,6 +158,9 @@
                   </label>
                   <label>{{$svc}} Log URL (optional)
                     <input type="url" name="logurl_{{$svc}}" value="{{index $env.LogURLs $svc}}" placeholder="https://server-0eu.example/_internal/logs/{{$svc}}/app.log">
+                  </label>
+                  <label>{{$svc}} Log Path (SSH, optional)
+                    <input type="text" name="logpath_{{$svc}}" value="{{index $env.LogSSHPaths $svc}}" placeholder="/var/log/agent/{{$svc}}/app.log">
                   </label>
                   {{end}}
                 {{else}}
@@ -151,6 +176,9 @@
                     <label>Log URL (optional)
                       <input type="url" name="logurl_{{$svc}}" value="{{index $env.LogURLs $svc}}" placeholder="https://pos-staging-07.pos-parkee.local/_internal/logs/{{$svc}}/app.log">
                     </label>
+                    <label>Log Path (SSH, optional)
+                      <input type="text" name="logpath_{{$svc}}" value="{{index $env.LogSSHPaths $svc}}" placeholder="/var/log/agent/{{$svc}}/app.log">
+                    </label>
                   </fieldset>
                   {{end}}
                 {{end}}
@@ -159,6 +187,9 @@
                 </label>
                 <label>wbo Log URL (optional)
                   <input type="url" name="logurl_wbo" value="{{index $env.LogURLs "wbo"}}" placeholder="https://0eu.pos-parkee.local/_internal/logs/wbo/access.log">
+                </label>
+                <label>wbo Log Path (SSH, optional)
+                  <input type="text" name="logpath_wbo" value="{{index $env.LogSSHPaths "wbo"}}" placeholder="/var/log/agentweebhook/agent-webhook.log">
                 </label>
                 <button type="submit" class="btn small">Save</button>
               </form>

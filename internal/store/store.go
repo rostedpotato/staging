@@ -52,6 +52,9 @@ func Open(path string) (*Store, error) {
 	if err := st.ensureColumn("environments", "log_urls", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
 		return nil, fmt.Errorf("add environments.log_urls: %w", err)
 	}
+	if err := st.ensureColumn("environments", "log_ssh_paths", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+		return nil, fmt.Errorf("add environments.log_ssh_paths: %w", err)
+	}
 	if err := st.ensureColumn("reservations", "name", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, fmt.Errorf("add reservations.name: %w", err)
 	}

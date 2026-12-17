@@ -45,7 +45,7 @@
         </select>
       </label>
 
-      {{if not .UsingLogURL}}
+      {{if .SupportsTimeRange}}
       <label>Since
         <select name="since">
           <option value="" {{if eq .Since ""}}selected{{end}}>All</option>
@@ -70,6 +70,7 @@
       <div class="log-meta">
         {{if .ContainerName}}<span>Container: <code>{{.ContainerName}}</code></span>{{end}}
         {{if .UsingLogURL}}<span class="tag">via Log URL (HTTP)</span>{{end}}
+        {{if .UsingLogSSHPath}}<span class="tag">via Log Path (SSH)</span>{{end}}
         {{if .SelectedServer}}<span class="tag">{{.SelectedServer}}</span>{{end}}
         {{if .FetchedAt}}<span>Fetched: {{.FetchedAt}}</span>{{end}}
       </div>
