@@ -84,6 +84,31 @@ func TestLogs_AuthRequired(t *testing.T) {
 	}
 }
 
+// The env <select> on /logs must list production-like envs (e.g. "0eu") in
+// their own optgroup too, not just staging/staging-automation - a service
+// with a Log Path (SSH)/Log URL configured on a ServerProduction env is
+// otherwise impossible to pick from the UI even though the backend fully
+// supports it (see resolveLogTargetWithURL).
+func TestLogs_ListsProductionEnvs(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+	if err := st.CreateManualEnv("0eu", store.ServerProduction, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := admin.Get(ts.URL + "/logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respBody := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(respBody, `Production-like`) || !strings.Contains(respBody, `value="0eu"`) {
+		t.Fatalf("expected 0eu under a Production-like optgroup, got: %s", respBody)
+	}
+}
+
 func TestLogs_StagingEngineeringAndAdminWithEscaping(t *testing.T) {
 	bin, argsLog := fakeLogBin(t, "2026-11-27 INFO ready\n<script>alert(1)</script>")
 	ts, st := newTestServerWith(t, func(c *testConfig) { c.dockerBin = bin }, "dev-04")
@@ -314,6 +339,37 @@ func TestLogs_UsesConfiguredLogSSHPath(t *testing.T) {
 	dlBody := readBody(t, dlResp)
 	if dlResp.StatusCode != http.StatusOK || !strings.Contains(dlBody, "hello from 0eu fisherman") {
 		t.Fatalf("download via Log Path (SSH) failed: status=%d body=%s", dlResp.StatusCode, dlBody)
+	}
+}
+
+// The /logs page's hint text under the log output must correctly describe
+// a Log Path (SSH) source, not fall through to the generic "fetched
+// directly on demand from Docker" text meant for a real container.
+func TestLogs_LogSSHPathShowsCorrectHintText(t *testing.T) {
+	logDir := t.TempDir()
+	logPath := filepath.Join(logDir, "app.log")
+	if err := os.WriteFile(logPath, []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sshBin := fakeSSHLogBin(t)
+	ts, st := newTestServerWith(t, func(c *testConfig) {
+		c.productionSSHBin = sshBin
+	}, "0eu")
+	if err := st.UpdateLogSSHPaths("0eu", map[string]string{"fisherman": logPath}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=0eu&service=fisherman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respBody := readBody(t, resp)
+	if !strings.Contains(respBody, "fetched over SSH from an admin-configured Log Path") {
+		t.Fatalf("expected the Log Path (SSH) hint text, got: %s", respBody)
+	}
+	if strings.Contains(respBody, "fetched directly on demand from Docker") {
+		t.Fatalf("must not show the Docker hint text for a Log Path (SSH) source: %s", respBody)
 	}
 }
 

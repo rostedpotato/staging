@@ -30,6 +30,11 @@
             {{range .AutomationEnvs}}<option value="{{.}}" {{if eq . $.SelectedEnv}}selected{{end}}>{{.}}</option>{{end}}
           </optgroup>
           {{end}}
+          {{if .ProductionEnvs}}
+          <optgroup label="Production-like">
+            {{range .ProductionEnvs}}<option value="{{.}}" {{if eq . $.SelectedEnv}}selected{{end}}>{{.}}</option>{{end}}
+          </optgroup>
+          {{end}}
         </select>
       </label>
 
@@ -96,6 +101,8 @@
     <pre id="log" class="console log-console">{{.Log}}</pre>
     {{if .UsingLogURL}}
     <p class="hint">This service's logs are fetched over HTTP from an admin-configured Log URL (see <code>/admin/production</code>), not from Docker. "Tail" shows the last chunk of the file by size, not by line count, and Since (time filtering) is not available for this source. Live follows new bytes appended to the file, polled every few seconds (not a true real-time stream).</p>
+    {{else if .UsingLogSSHPath}}
+    <p class="hint">This service's logs are fetched over SSH from an admin-configured Log Path (see <code>/admin/production</code>), not from Docker. "Tail" shows the last chunk of the file by size, not by line count, and Since (time filtering) is not available for this source. Live follows new bytes appended to the file, polled every few seconds (not a true real-time stream).</p>
     {{else}}
     <p class="hint">Logs are fetched directly on demand from Docker and are not stored on this web server. Live streams stop automatically after 10 minutes.</p>
     {{end}}
@@ -106,9 +113,9 @@
     <p class="hint">Look through a wide time range (hours, tens of thousands of lines) for a keyword, without
       loading the whole range into the browser - only matching lines are ever transferred, same idea as
       <code>docker logs --since ... --until ... | grep -i &lt;keyword&gt;</code>.
-      {{if not .SupportsTimeRange}}This service's logs come from a Log URL (HTTP file, not Docker), so the time
-      range below doesn't apply here - only the keyword filter is used, scanning from the end of the file
-      backward.{{end}}</p>
+      {{if not .SupportsTimeRange}}This service's logs come from a Log URL or Log Path (SSH) (a plain file, not
+      Docker), so the time range below doesn't apply here - only the keyword filter is used, scanning from
+      the end of the file backward.{{end}}</p>
     <form id="searchForm" class="bookform" onsubmit="return false;">
       {{if .SupportsTimeRange}}
       <label>From <input type="datetime-local" id="searchFrom"></label>
