@@ -32,9 +32,16 @@ type Service struct {
 	// "development-07"). When set, HasLogs() is still true but /logs reads it
 	// via discovery.FetchHTTPLogTail instead of docker/SSH.
 	LogURL string
+	// LogSSHPath is an absolute log file path (see Environment.LogSSHPaths /
+	// /admin/production's "Log Path (SSH)" field) for a service with no HTTP
+	// log endpoint at all - read directly over SSH (password auth, see
+	// config.Production.SSH), e.g. "0eu"'s plain systemd services. When set,
+	// HasLogs() is still true but /logs reads it via
+	// discovery.FetchSSHLogTail instead of docker/SSH or a Log URL.
+	LogSSHPath string
 	// noLogs marks a service with no Docker container to read logs from and
-	// no LogURL either, so the "logs" link must never be shown even though it
-	// isn't WBO.
+	// no LogURL/LogSSHPath either, so the "logs" link must never be shown
+	// even though it isn't WBO.
 	noLogs bool
 }
 
@@ -66,9 +73,12 @@ func (v Service) isStatic() bool { return len(v.wboURLs) > 0 || v.Name == "wbo" 
 
 // HasLogs reports whether the service's logs can be read somehow - either
 // via a real Docker container (e.g. watersheep/fisherman), or via an admin
-// configured LogURL (see Environment.LogURLs) - excluding static WBO and any
-// service explicitly marked noLogs with no LogURL either.
-func (v Service) HasLogs() bool { return !v.isStatic() && (!v.noLogs || v.LogURL != "") }
+// configured LogURL/LogSSHPath (see Environment.LogURLs/LogSSHPaths) -
+// excluding static WBO and any service explicitly marked noLogs with
+// neither LogURL nor LogSSHPath set.
+func (v Service) HasLogs() bool {
+	return !v.isStatic() && (!v.noLogs || v.LogURL != "" || v.LogSSHPath != "")
+}
 
 // markStopped relabels port-backed services that are not answering as
 // "stopped" (grey) instead of "down" (red) on an env stopped on purpose.

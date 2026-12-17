@@ -44,9 +44,16 @@ type Environment struct {
 	// "development-07"). Admin-managed via /admin/production's "Log URL"
 	// field. Empty for a normal docker-discovered service, which keeps using
 	// `docker logs`/SSH instead. See discovery.FetchHTTPLogTail.
-	LogURLs   map[string]string
-	FirstSeen string
-	LastSeen  string
+	LogURLs map[string]string
+	// LogSSHPaths holds an absolute log file path per service, for an
+	// env/service with no HTTP log endpoint at all - read directly over SSH
+	// (password auth, see config.Production.SSH) instead, e.g. "0eu"'s plain
+	// systemd services (/var/log/agent/watersheep/parkeews.log). Admin-managed
+	// via /admin/production's "Log Path (SSH)" field. See
+	// discovery.FetchSSHLogTail.
+	LogSSHPaths map[string]string
+	FirstSeen   string
+	LastSeen    string
 }
 
 // EnvChange is one row of a discovery diff.
@@ -61,7 +68,7 @@ type EnvChange struct {
 // ListEnvironments returns envs ordered by server then name. If server is
 // non-empty, only that server's envs are returned.
 func (s *Store) ListEnvironments(server string) ([]Environment, error) {
-	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, log_urls, first_seen, last_seen FROM environments`
+	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, log_urls, log_ssh_paths, first_seen, last_seen FROM environments`
 	var args []any
 	if server != "" {
 		q += ` WHERE server = ?`
@@ -76,8 +83,8 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 	var out []Environment
 	for rows.Next() {
 		var e Environment
-		var ports, changed, probeURLs, logURLs string
-		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &logURLs, &e.FirstSeen, &e.LastSeen); err != nil {
+		var ports, changed, probeURLs, logURLs, logSSHPaths string
+		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &logURLs, &logSSHPaths, &e.FirstSeen, &e.LastSeen); err != nil {
 			return nil, err
 		}
 		e.DesiredChangedAt = parseTime(changed)
@@ -87,6 +94,8 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 		_ = json.Unmarshal([]byte(probeURLs), &e.ProbeURLs)
 		e.LogURLs = map[string]string{}
 		_ = json.Unmarshal([]byte(logURLs), &e.LogURLs)
+		e.LogSSHPaths = map[string]string{}
+		_ = json.Unmarshal([]byte(logSSHPaths), &e.LogSSHPaths)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -265,6 +274,15 @@ func (s *Store) CreateManualEnv(name, server string, ports map[string]int, probe
 // logs this platform can't read via `docker logs` (a custom systemd/VM env
 // like "0eu", or a staging env on its own VM like "development-07").
 func (s *Store) CreateManualEnvWithLogs(name, server string, ports map[string]int, probeURLs, logURLs map[string]string) error {
+	return s.CreateManualEnvFull(name, server, ports, probeURLs, logURLs, nil)
+}
+
+// CreateManualEnvFull is CreateManualEnvWithLogs plus logSSHPaths: an
+// absolute log file path per service (see Environment.LogSSHPaths), for a
+// service with no HTTP log endpoint at all - read directly over SSH
+// (password auth, see config.Production.SSH), e.g. "0eu"'s plain systemd
+// services.
+func (s *Store) CreateManualEnvFull(name, server string, ports map[string]int, probeURLs, logURLs, logSSHPaths map[string]string) error {
 	if !validServer(server) {
 		return fmt.Errorf("invalid server %q", server)
 	}
@@ -276,6 +294,9 @@ func (s *Store) CreateManualEnvWithLogs(name, server string, ports map[string]in
 	}
 	if logURLs == nil {
 		logURLs = map[string]string{}
+	}
+	if logSSHPaths == nil {
+		logSSHPaths = map[string]string{}
 	}
 	portsRaw, err := json.Marshal(ports)
 	if err != nil {
@@ -289,11 +310,15 @@ func (s *Store) CreateManualEnvWithLogs(name, server string, ports map[string]in
 	if err != nil {
 		return err
 	}
+	logSSHRaw, err := json.Marshal(logSSHPaths)
+	if err != nil {
+		return err
+	}
 	now := nowUTC()
 	_, err = s.db.Exec(`
-		INSERT INTO environments (name, server, ports, status, probe_urls, log_urls, first_seen, last_seen, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		name, server, string(portsRaw), EnvActive, string(probeRaw), string(logRaw), now, now, now)
+		INSERT INTO environments (name, server, ports, status, probe_urls, log_urls, log_ssh_paths, first_seen, last_seen, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, server, string(portsRaw), EnvActive, string(probeRaw), string(logRaw), string(logSSHRaw), now, now, now)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return ErrEnvExists
 	}
@@ -344,6 +369,30 @@ func (s *Store) UpdateLogURLs(name string, logURLs map[string]string) error {
 	}
 	now := nowUTC()
 	res, err := s.db.Exec(`UPDATE environments SET log_urls = ?, updated_at = ? WHERE name = ?`,
+		string(raw), now, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("unknown env " + name)
+	}
+	return nil
+}
+
+// UpdateLogSSHPaths replaces the stored SSH log file paths for an env (see
+// Environment.LogSSHPaths). Harmless to call on any env/category - the
+// /logs page simply falls back to normal docker logs/SSH or a Log URL (if
+// any) for a service with no entry here.
+func (s *Store) UpdateLogSSHPaths(name string, logSSHPaths map[string]string) error {
+	if logSSHPaths == nil {
+		logSSHPaths = map[string]string{}
+	}
+	raw, err := json.Marshal(logSSHPaths)
+	if err != nil {
+		return err
+	}
+	now := nowUTC()
+	res, err := s.db.Exec(`UPDATE environments SET log_ssh_paths = ?, updated_at = ? WHERE name = ?`,
 		string(raw), now, name)
 	if err != nil {
 		return err

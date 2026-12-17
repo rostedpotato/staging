@@ -146,6 +146,13 @@ CREATE TABLE IF NOT EXISTS environments (
     -- /admin/production's "Log URL" field and discovery.FetchHTTPLogTail.
     -- Existing DBs get this column from Open() (ensureColumn).
     log_urls TEXT NOT NULL DEFAULT '{}',
+    -- Absolute log file paths on a host reached over SSH (password auth, see
+    -- config.Production.SSH), keyed by service name, for a service with no
+    -- HTTP log endpoint at all (e.g. "0eu"'s plain systemd services writing
+    -- to /var/log/...). See /admin/production's "Log Path (SSH)" field and
+    -- discovery.FetchSSHLogTail. Existing DBs get this column from Open()
+    -- (ensureColumn).
+    log_ssh_paths TEXT NOT NULL DEFAULT '{}',
     first_seen TEXT NOT NULL,
     last_seen  TEXT NOT NULL,
     updated_at TEXT NOT NULL

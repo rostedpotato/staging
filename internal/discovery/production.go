@@ -22,7 +22,7 @@ func (d *Discoverer) StatusProduction(ctx context.Context, envs []store.Environm
 	for _, e := range envs {
 		services := make([]Service, 0, len(d.cfg.Services)+1)
 		for _, name := range d.cfg.Services {
-			svc := Service{Name: name, Found: true, noLogs: true, LogURL: e.LogURLs[name]}
+			svc := Service{Name: name, Found: true, noLogs: true, LogURL: e.LogURLs[name], LogSSHPath: e.LogSSHPaths[name]}
 			if url := e.ProbeURLs[name]; url != "" {
 				svc.ProbeURL = url
 				svc.State, svc.Health = "down", "none"
@@ -39,6 +39,7 @@ func (d *Discoverer) StatusProduction(ctx context.Context, envs []store.Environm
 		wbo := newWBOService(wboURLs)
 		wbo.noLogs = true
 		wbo.LogURL = e.LogURLs[wboProbeKey]
+		wbo.LogSSHPath = e.LogSSHPaths[wboProbeKey]
 		if len(wboURLs) == 0 {
 			wbo.Status = "no probe URL configured yet (edit this env on /admin/production)"
 		}

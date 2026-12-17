@@ -44,12 +44,13 @@ var manualServerLabels = []serverOption{
 }
 
 type manualEnvRow struct {
-	Name      string
-	Server    string
-	Ports     map[string]int    // service name -> port (staging/automation only)
-	ProbeURLs map[string]string // service name (+ "wbo") -> URL (production only)
-	LogURLs   map[string]string // service name (+ "wbo") -> raw-log-text fetch URL, any category
-	Overall   string            // live status badge, best-effort (may be "unknown" if never scanned)
+	Name        string
+	Server      string
+	Ports       map[string]int    // service name -> port (staging/automation only)
+	ProbeURLs   map[string]string // service name (+ "wbo") -> URL (production only)
+	LogURLs     map[string]string // service name (+ "wbo") -> raw-log-text fetch URL, any category
+	LogSSHPaths map[string]string // service name (+ "wbo") -> absolute log file path, read over SSH, any category
+	Overall     string            // live status badge, best-effort (may be "unknown" if never scanned)
 }
 
 type adminProductionPage struct {
@@ -92,7 +93,7 @@ func (s *Server) handleAdminProduction(w http.ResponseWriter, r *http.Request) {
 		if overall == "" {
 			overall = "unknown"
 		}
-		rows = append(rows, manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, LogURLs: e.LogURLs, Overall: overall})
+		rows = append(rows, manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, LogURLs: e.LogURLs, LogSSHPaths: e.LogSSHPaths, Overall: overall})
 	}
 	s.render(w, "admin_production.html", adminProductionPage{
 		Username:     u.Username,
@@ -135,6 +136,42 @@ func (s *Server) collectLogURLs(r *http.Request) map[string]string {
 		}
 	}
 	return out
+}
+
+// collectLogSSHPaths reads logpath_<service> form fields (plus logpath_wbo)
+// into a map, the same way collectLogURLs does. A "Log Path (SSH)" is an
+// absolute file path on the shared config.Production.SSH host (see
+// Environment.LogSSHPaths) an admin pastes in for a service with no HTTP log
+// endpoint at all - e.g. "0eu"'s plain systemd services writing to
+// /var/log/... (read directly over SSH password auth, see
+// discovery.FetchSSHLogTail).
+func (s *Server) collectLogSSHPaths(r *http.Request) map[string]string {
+	out := map[string]string{}
+	keys := append(append([]string{}, s.cfg.Discovery.Services...), wboFieldKey)
+	for _, svc := range keys {
+		if v := strings.TrimSpace(r.FormValue("logpath_" + svc)); v != "" {
+			out[svc] = v
+		}
+	}
+	return out
+}
+
+// validateLogSSHPaths rejects anything that is not an absolute path, so a
+// typo (e.g. a relative path, or an accidentally pasted URL) doesn't
+// silently fail every SSH call later with a confusing error.
+func validateLogSSHPaths(paths map[string]string) error {
+	for svc, raw := range paths {
+		if !strings.HasPrefix(raw, "/") || strings.ContainsAny(raw, "\n\r") {
+			return &logSSHPathError{svc: svc, raw: raw}
+		}
+	}
+	return nil
+}
+
+type logSSHPathError struct{ svc, raw string }
+
+func (e *logSSHPathError) Error() string {
+	return "invalid Log Path (SSH) for \"" + e.svc + "\": \"" + e.raw + "\" (must be an absolute path, e.g. /var/log/agent/watersheep/parkeews.log)"
 }
 
 // collectPorts reads port_<service> form fields into a map, skipping blanks.
@@ -195,13 +232,18 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	logSSHPaths := s.collectLogSSHPaths(r)
+	if err := validateLogSSHPaths(logSSHPaths); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	ports, err := s.collectPorts(r)
 	if err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
 
-	if err := s.st.CreateManualEnvWithLogs(name, server, ports, probeURLs, logURLs); err != nil {
+	if err := s.st.CreateManualEnvFull(name, server, ports, probeURLs, logURLs, logSSHPaths); err != nil {
 		if err == store.ErrEnvExists {
 			redirectTo(w, r, "/admin/production", "", "an environment named \""+name+"\" already exists")
 			return
@@ -210,7 +252,7 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	_ = s.st.Audit(actor.ID, actor.Username, "CREATE_MANUAL_ENV", "env", name,
-		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs, "logURLs": logURLs})
+		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs, "logURLs": logURLs, "logSSHPaths": logSSHPaths})
 	// NOT r.Context(): it is cancelled as soon as this handler returns (right
 	// after the redirect below), which would abort every in-flight probe (for
 	// EVERY env, staging/automation/production alike - refreshStatus scans all
@@ -240,6 +282,11 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	logSSHPaths := s.collectLogSSHPaths(r)
+	if err := validateLogSSHPaths(logSSHPaths); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	ports, err := s.collectPorts(r)
 	if err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
@@ -253,12 +300,16 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	if err := s.st.UpdateLogSSHPaths(name, logSSHPaths); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	if err := s.st.UpdatePorts(name, ports); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
 	_ = s.st.Audit(actor.ID, actor.Username, "UPDATE_MANUAL_ENV", "env", name,
-		map[string]any{"ports": ports, "probeURLs": probeURLs, "logURLs": logURLs})
+		map[string]any{"ports": ports, "probeURLs": probeURLs, "logURLs": logURLs, "logSSHPaths": logSSHPaths})
 	// See the comment in handleAdminProductionCreate: must not use r.Context().
 	go s.refreshStatus(context.Background())
 	redirectTo(w, r, "/admin/production", "Updated \""+name+"\".", "")

@@ -25,6 +25,11 @@ type testConfig struct {
 	sshBin    string
 	apiKeys   []config.APIKey
 	logToken  string
+	// productionSSHBin, if set, configures cfg.Production.SSH to use this
+	// binary instead of the real "ssh" (see Environment.LogSSHPaths /
+	// discovery.FetchSSHLogTail) - the password here is intentionally fixed
+	// ("test-password") since a fake binary doesn't actually check it.
+	productionSSHBin string
 }
 
 // newTestServer builds the full HTTP stack with a temp DB. Optional slot
@@ -76,6 +81,13 @@ func newTestServerFull(t *testing.T, opt func(*testConfig), slots ...string) (*S
 	cfg.Automation = config.Automation{
 		Host: "127.0.0.1", ContainerInfix: "automation-",
 		SSH: config.AutomationSSH{User: "parkee", Port: 22, Bin: tc.sshBin},
+	}
+	if tc.productionSSHBin != "" {
+		cfg.Production.SSH = config.ProductionSSH{
+			Host: "127.0.0.1", User: "test-user", Password: "test-password",
+			Port: 22, Bin: tc.productionSSHBin, SshpassBin: tc.productionSSHBin,
+			KnownHostsPath: t.TempDir() + "/known_hosts_production",
+		}
 	}
 
 	a := auth.New(cfg, st)

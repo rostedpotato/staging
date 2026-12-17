@@ -33,6 +33,25 @@ func fakeLogBin(t *testing.T, output string) (bin, argsLog string) {
 	return bin, argsLog
 }
 
+// fakeSSHLogBin stands in for both "ssh" and "sshpass" (see
+// config.ProductionSSH / testConfig.productionSSHBin): the remote command is
+// always its last argument, so it just execs that command locally via
+// `sh -c` - good enough since Environment.LogSSHPaths' whole point is
+// reading a real local file (stat/tail/head), not actually testing SSH
+// itself.
+func fakeSSHLogBin(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "ssh")
+	script := "#!/bin/sh\n" +
+		"for cmd; do :; done\n" +
+		"sh -c \"$cmd\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
 func readBody(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	defer resp.Body.Close()
@@ -246,6 +265,116 @@ func TestLogs_LogURLWrongToken(t *testing.T) {
 	respBody := readBody(t, resp)
 	if !strings.Contains(respBody, "banner error") {
 		t.Fatalf("expected an error banner for a wrong log token, got: %s", respBody)
+	}
+}
+
+// A service with a Log Path (SSH) configured (see /admin/production, used
+// for an env with no HTTP log endpoint at all, e.g. "0eu") must have /logs
+// fetch it over SSH instead of ever calling docker.
+func TestLogs_UsesConfiguredLogSSHPath(t *testing.T) {
+	logDir := t.TempDir()
+	logPath := filepath.Join(logDir, "app.log")
+	if err := os.WriteFile(logPath, []byte("2026-12-17 hello from 0eu fisherman\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dockerBin, argsLog := fakeLogBin(t, "should not run")
+	sshBin := fakeSSHLogBin(t)
+	ts, st := newTestServerWith(t, func(c *testConfig) {
+		c.dockerBin = dockerBin
+		c.productionSSHBin = sshBin
+	}, "0eu")
+	if err := st.UpdateLogSSHPaths("0eu", map[string]string{"fisherman": logPath}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=0eu&service=fisherman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respBody := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, respBody)
+	}
+	if !strings.Contains(respBody, "hello from 0eu fisherman") {
+		t.Fatalf("expected log content in body, got: %s", respBody)
+	}
+	if !strings.Contains(respBody, "via Log Path (SSH)") {
+		t.Fatalf("expected a Log Path (SSH) indicator in body, got: %s", respBody)
+	}
+	if raw, _ := os.ReadFile(argsLog); len(raw) > 0 {
+		t.Fatalf("docker must never be called for a service with a Log Path (SSH), got calls: %s", string(raw))
+	}
+
+	// Download also goes through SSH.
+	dlResp, err := eng.Get(ts.URL + "/logs/download?" + url.Values{"env": {"0eu"}, "service": {"fisherman"}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlBody := readBody(t, dlResp)
+	if dlResp.StatusCode != http.StatusOK || !strings.Contains(dlBody, "hello from 0eu fisherman") {
+		t.Fatalf("download via Log Path (SSH) failed: status=%d body=%s", dlResp.StatusCode, dlBody)
+	}
+}
+
+// /logs/search ("Browse / Search") for a service with a Log Path (SSH) must
+// use SearchSSHLog (keyword only, no time range) instead of docker.
+func TestLogsSearch_LogSSHPathEnv(t *testing.T) {
+	logDir := t.TempDir()
+	logPath := filepath.Join(logDir, "app.log")
+	if err := os.WriteFile(logPath, []byte("alpha\nbeta failed\ngamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sshBin := fakeSSHLogBin(t)
+	ts, st := newTestServerWith(t, func(c *testConfig) {
+		c.productionSSHBin = sshBin
+	}, "0eu")
+	if err := st.UpdateLogSSHPaths("0eu", map[string]string{"fisherman": logPath}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs/search?" + url.Values{
+		"env": {"0eu"}, "service": {"fisherman"}, "q": {"failed"},
+	}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, readBody(t, resp))
+	}
+	var out struct {
+		Lines     []string `json:"lines"`
+		Matches   int      `json:"matches"`
+		Truncated bool     `json:"truncated"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if out.Matches != 1 || !strings.Contains(out.Lines[0], "failed") {
+		t.Fatalf("unexpected search result: %+v", out)
+	}
+}
+
+// A missing/unreachable log file over SSH must surface as a clear error.
+func TestLogs_LogSSHPathFileNotFound(t *testing.T) {
+	sshBin := fakeSSHLogBin(t)
+	ts, st := newTestServerWith(t, func(c *testConfig) {
+		c.productionSSHBin = sshBin
+	}, "0eu")
+	if err := st.UpdateLogSSHPaths("0eu", map[string]string{"fisherman": "/no/such/file.log"}); err != nil {
+		t.Fatal(err)
+	}
+	eng := provisionAndLogin(t, ts, st, "dev", store.RoleEngineering)
+
+	resp, err := eng.Get(ts.URL + "/logs?env=0eu&service=fisherman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respBody := readBody(t, resp)
+	if !strings.Contains(respBody, "banner error") || !strings.Contains(respBody, "not found") {
+		t.Fatalf("expected a 'not found' error banner, got: %s", respBody)
 	}
 }
 
