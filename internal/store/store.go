@@ -55,6 +55,9 @@ func Open(path string) (*Store, error) {
 	if err := st.ensureColumn("environments", "log_ssh_paths", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
 		return nil, fmt.Errorf("add environments.log_ssh_paths: %w", err)
 	}
+	if err := st.ensureColumn("environments", "minio_config", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return nil, fmt.Errorf("add environments.minio_config: %w", err)
+	}
 	if err := st.ensureColumn("reservations", "name", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, fmt.Errorf("add reservations.name: %w", err)
 	}
@@ -130,5 +133,39 @@ func (s *Store) ensureColumn(table, column, def string) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// BackupFileName is the one backup file kept in the backup dir; each backup
+// replaces it.
+const BackupFileName = "platform-backup.db"
+
+// Backup writes a consistent snapshot of the whole database to
+// <dir>/platform-backup.db, replacing the previous one, so exactly one
+// backup is ever kept. It uses SQLite's VACUUM INTO, which is safe while the
+// app is running (unlike copying the .db file, which can catch a WAL
+// mid-write). The snapshot goes to a temp file first and is renamed into
+// place only once complete, so a crash or full disk mid-backup never
+// destroys the last good backup. Returns the final path.
+func (s *Store) Backup(dir string) (string, error) {
+	if dir == "" {
+		return "", fmt.Errorf("backup dir not set")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create backup dir: %w", err)
+	}
+	final := filepath.Join(dir, BackupFileName)
+	tmp := final + ".tmp"
+	_ = os.Remove(tmp) // VACUUM INTO refuses to overwrite; clear a leftover from a failed run
+	if _, err := s.db.Exec(`VACUUM INTO ?`, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("vacuum into %s: %w", tmp, err)
+	}
+	// The backup holds secrets (MinIO keys, password hashes): owner-only.
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, final); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("replace %s: %w", final, err)
+	}
+	return final, nil
+}
 
 func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }

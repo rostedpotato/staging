@@ -65,6 +65,45 @@ func TestUpdateProbeURLs(t *testing.T) {
 	}
 }
 
+func TestUpdateMinIOConfig(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.CreateProductionEnv("0eu", nil); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := st.GetEnvironment("0eu")
+	if e.MinIOConfig != nil {
+		t.Fatalf("expected nil MinIOConfig before any update, got %+v", e.MinIOConfig)
+	}
+
+	cfg := &MinIOConfig{Endpoint: "10.20.0.201:6014", AccessKey: "minioadmin", SecretKey: "minioadmin", UseSSL: false}
+	if err := st.UpdateMinIOConfig("0eu", cfg); err != nil {
+		t.Fatal(err)
+	}
+	e, _ = st.GetEnvironment("0eu")
+	if e.MinIOConfig == nil || *e.MinIOConfig != *cfg {
+		t.Fatalf("MinIOConfig not persisted correctly: got %+v, want %+v", e.MinIOConfig, cfg)
+	}
+
+	// Passing nil clears it.
+	if err := st.UpdateMinIOConfig("0eu", nil); err != nil {
+		t.Fatal(err)
+	}
+	e, _ = st.GetEnvironment("0eu")
+	if e.MinIOConfig != nil {
+		t.Fatalf("expected MinIOConfig cleared, got %+v", e.MinIOConfig)
+	}
+
+	// Updating an env that doesn't exist is an error.
+	if err := st.UpdateMinIOConfig("nope", cfg); err == nil {
+		t.Fatal("expected error for unknown env")
+	}
+}
+
 func TestDeleteProductionEnv(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "d.db"))
 	if err != nil {

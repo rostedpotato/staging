@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dustin/go-humanize"
+
 	"parkee/staging-platform/internal/auth"
 	"parkee/staging-platform/internal/config"
 	"parkee/staging-platform/internal/deploy"
@@ -77,7 +79,25 @@ func NewServer(cfg *config.Config, disc *discovery.Discoverer, a *auth.Authentic
 			}
 			return t.Local().Format("2006-01-02")
 		},
+		// fmtTimeSec is fmtTime with seconds, for logs where order within a
+		// minute matters (audit log, discovery runs).
+		"fmtTimeSec": func(t time.Time) string {
+			if t.IsZero() {
+				return "—"
+			}
+			return t.Local().Format("2006-01-02 15:04:05")
+		},
+		// tzName is the local zone abbreviation (e.g. "WIB" with
+		// TZ=Asia/Jakarta), for column headers.
+		"tzName":      func() string { return time.Now().Local().Format("MST") },
 		"linearLabel": linearIssueLabel,
+		"humanSize": func(n int64) string {
+			if n < 0 {
+				n = 0
+			}
+			// Binary units (MiB) to match what the MinIO console shows.
+			return humanize.IBytes(uint64(n))
+		},
 	}
 	tmpl, err := template.New("").Funcs(funcs).ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
@@ -269,9 +289,19 @@ func (s *Server) refreshStatus(ctx context.Context) {
 	staging, _ := s.st.ListEnvironments(store.ServerStaging)
 	automation, _ := s.st.ListEnvironments(store.ServerAutomation)
 	production, _ := s.st.ListEnvironments(store.ServerProduction)
-	stagingSlots := s.disc.StatusStaging(ctx, activeOnly(staging))
-	automationSlots := s.disc.StatusAutomation(ctx, s.cfg.Automation, activeOnly(automation))
-	productionSlots := s.disc.StatusProduction(ctx, activeOnly(production))
+	// The three categories are independent (different hosts, no shared
+	// state), so check them at once: the scan then costs the slowest one's
+	// timeout, not the sum of all three.
+	var stagingSlots, automationSlots, productionSlots []discovery.Slot
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); stagingSlots = s.disc.StatusStaging(ctx, activeOnly(staging)) }()
+	go func() {
+		defer wg.Done()
+		automationSlots = s.disc.StatusAutomation(ctx, s.cfg.Automation, activeOnly(automation))
+	}()
+	go func() { defer wg.Done(); productionSlots = s.disc.StatusProduction(ctx, activeOnly(production)) }()
+	wg.Wait()
 
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()

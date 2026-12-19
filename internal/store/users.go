@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/big"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -20,6 +21,15 @@ type User struct {
 	Status            string // active | disabled
 	CreatedAt         string
 	LastLogin         sql.NullString
+}
+
+// LastLoginTime parses LastLogin (stored as RFC3339 UTC) for display in local
+// time; zero if the user never logged in.
+func (u User) LastLoginTime() time.Time {
+	if !u.LastLogin.Valid {
+		return time.Time{}
+	}
+	return parseTime(u.LastLogin.String)
 }
 
 const (

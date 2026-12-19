@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 const (
@@ -37,6 +38,10 @@ type DiscoveryRun struct {
 	DecidedBy  string
 	DecidedAt  sql.NullString
 }
+
+// StartedTime parses StartedAt (stored as RFC3339 UTC) for display in local
+// time; zero if unparseable.
+func (r DiscoveryRun) StartedTime() time.Time { return parseTime(r.StartedAt) }
 
 // StartDiscoveryRun records a new run, refusing if one is still open.
 func (s *Store) StartDiscoveryRun(startedBy string, servers []string) (int64, error) {

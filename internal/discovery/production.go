@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"net/url"
 	"sort"
 
 	"parkee/staging-platform/internal/store"
@@ -44,10 +45,16 @@ func (d *Discoverer) StatusProduction(ctx context.Context, envs []store.Environm
 			wbo.Status = "no probe URL configured yet (edit this env on /admin/production)"
 		}
 		services = append(services, wbo)
-		slots = append(slots, Slot{Name: e.Name, Desired: e.DesiredState, Services: services})
+		var slotDomains []string
+		if len(wboURLs) > 0 {
+			if u, err := url.Parse(wboURLs[0]); err == nil && u.Host != "" {
+				slotDomains = []string{u.Host}
+			}
+		}
+		slots = append(slots, Slot{Name: e.Name, Desired: e.DesiredState, Services: services, Domains: slotDomains})
 	}
 	sort.Slice(slots, func(i, j int) bool { return slots[i].Name < slots[j].Name })
-	probeServices(ctx, "", slots)
+	probeSlots(ctx, "", slots, minioConfigByName(envs))
 	for i := range slots {
 		slots[i].markStopped()
 	}

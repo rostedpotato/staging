@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -164,7 +165,7 @@ func TestAuditExport_AllDataAndFiltered(t *testing.T) {
 		t.Fatal(err)
 	}
 	csvBody := readBody(t, resp)
-	if !strings.HasPrefix(csvBody, "id,time_utc,actor,action,resource_type,resource_id,metadata") {
+	if !strings.HasPrefix(csvBody, "id,time_utc,actor,action,resource_type,resource_id,metadata,time_local") {
 		t.Fatalf("unexpected CSV header: %s", firstLine(csvBody))
 	}
 	if !strings.Contains(csvBody, "RESERVE") || !strings.Contains(csvBody, "LOGIN") {
@@ -187,6 +188,41 @@ func TestAuditExport_AllDataAndFiltered(t *testing.T) {
 	page := body(t, admin, ts.URL+"/audit?q=EXPORT_AUDIT_CSV")
 	if !strings.Contains(page, "EXPORT_AUDIT_CSV") {
 		t.Fatal("the export action itself should be audited")
+	}
+}
+
+// Timestamps on admin pages must be shown in local time (WIB in production),
+// not the raw RFC3339 UTC strings they are stored as.
+func TestAdminPages_ShowLocalTimeNotUTC(t *testing.T) {
+	ts, st := newTestServer(t, "dev-04")
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	zone := time.Now().Local().Format("MST")
+	rawUTC := regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`)
+
+	// LOGIN audit row + last_login were just written by provisionAndLogin.
+	u, _ := st.UserByUsername("boss")
+	if !u.LastLogin.Valid {
+		t.Fatal("expected last_login to be set after login")
+	}
+	wantLocal := u.LastLoginTime().Local().Format("2006-01-02 15:04")
+
+	for _, path := range []string{"/audit", "/admin/users", "/admin/discovery"} {
+		page := body(t, admin, ts.URL+path)
+		if !strings.Contains(page, "("+zone+")") {
+			t.Errorf("%s: expected a %q column header", path, "("+zone+")")
+		}
+		// Raw UTC may only appear inside a title="..." tooltip, never as cell text.
+		stripped := regexp.MustCompile(`title="[^"]*"`).ReplaceAllString(page, "")
+		if m := rawUTC.FindString(stripped); m != "" {
+			t.Errorf("%s: raw UTC timestamp %q rendered as text", path, m)
+		}
+	}
+	if page := body(t, admin, ts.URL+"/admin/users"); !strings.Contains(page, wantLocal) {
+		t.Errorf("/admin/users: expected last login %q in local time", wantLocal)
+	}
+	if strings.Contains(body(t, admin, ts.URL+"/audit"), "Time (UTC)") {
+		t.Error("/audit: header must no longer say UTC")
 	}
 }
 

@@ -40,8 +40,6 @@ func (d *Discoverer) StatusStaging(ctx context.Context, envs []store.Environment
 	slots := make([]Slot, 0, len(envs))
 	for _, e := range envs {
 		dir := filepath.Join(d.cfg.AppRoot, d.cfg.SlotDirPrefix+e.Name)
-		repoDir := filepath.Join(dir, d.cfg.RepoSubdir)
-		branch, commit, commitTime, version := gitInfo(ctx, repoDir)
 		services := d.portServices(e.Ports, e.ProbeURLs, e.LogURLs, e.LogSSHPaths)
 		for i := range services {
 			// A manually overridden service (checked by URL, not a local
@@ -70,23 +68,31 @@ func (d *Discoverer) StatusStaging(ctx context.Context, envs []store.Environment
 			wbo.Status = fmt.Sprintf("no WBO url: %d nginx config link(s) in %s are unreadable (mount /etc/nginx/sites-available too)", broken, d.cfg.NginxSitesDir)
 		}
 		slots = append(slots, Slot{
-			Name:       e.Name,
-			Dir:        dir,
-			Domains:    slotDomains,
-			Branch:     branch,
-			Commit:     commit,
-			Version:    version,
-			CommitTime: commitTime,
-			Services:   append(services, wbo),
-			Desired:    e.DesiredState,
+			Name:     e.Name,
+			Dir:      dir,
+			Domains:  slotDomains,
+			Services: append(services, wbo),
+			Desired:  e.DesiredState,
 		})
 	}
 	sort.Slice(slots, func(i, j int) bool { return slots[i].Name < slots[j].Name })
-	probeServices(ctx, d.cfg.ProbeHost, slots)
+	probeSlots(ctx, d.cfg.ProbeHost, slots, minioConfigByName(envs))
 	for i := range slots {
 		slots[i].markStopped()
 	}
 	return slots
+}
+
+// minioConfigByName maps env name -> MinIOConfig for every env that has one
+// configured, for attachAgentVersions.
+func minioConfigByName(envs []store.Environment) map[string]*store.MinIOConfig {
+	out := map[string]*store.MinIOConfig{}
+	for _, e := range envs {
+		if e.MinIOConfig != nil {
+			out[e.Name] = e.MinIOConfig
+		}
+	}
+	return out
 }
 
 // probeServices curls /actuator/info on every port-backed service across all
@@ -130,6 +136,7 @@ func probeServices(ctx context.Context, host string, slots []Slot) {
 				if res.Up {
 					svc.State, svc.Health = "running", "healthy"
 					svc.RunningVersion = res.Version
+					svc.RunningCommit = parseRunningCommit(res.Version)
 				}
 			}(svc)
 		}

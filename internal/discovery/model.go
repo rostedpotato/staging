@@ -1,5 +1,7 @@
 package discovery
 
+import "strings"
+
 // Service is one deployable component (e.g. watersheep/fisherman) in a slot.
 type Service struct {
 	Name      string // logical name, e.g. "watersheep"
@@ -12,9 +14,21 @@ type Service struct {
 	Found     bool   // whether a matching container was found
 	// RunningVersion is the build.version reported by the service's own
 	// /actuator/info endpoint, i.e. the version actually serving traffic
-	// right now (as opposed to Slot.Commit, which is the git checkout).
-	// Empty if the service isn't running or doesn't expose the endpoint.
+	// right now. Empty if the service isn't running or doesn't expose the
+	// endpoint. This is the only trustworthy version source: a slot has no
+	// single "branch/commit" of its own since watersheep, fisherman and wbo
+	// are three independently-deployed repos/jars, so there used to be a
+	// slot-level Branch/Commit read from one specific git checkout dir
+	// (RepoSubdir) - that only ever reflected the WBO/frontend repo and was
+	// misleading for the other two services. It was removed; see
+	// RunningCommit below for the per-service replacement.
 	RunningVersion string
+	// RunningCommit is the short commit hash parsed off the tail of
+	// RunningVersion (e.g. "v3.17.0-252c29e434" -> "252c29e434"), when the
+	// version string matches that "<version>-<hash>" shape produced by the
+	// apps' Gradle build (gradle-git-version + Spring Boot bootBuildInfo).
+	// Empty if RunningVersion is empty or doesn't look like that shape.
+	RunningCommit string
 
 	// wboURLs are the details.json URLs tried (in order) for the WBO service.
 	wboURLs []string
@@ -47,14 +61,21 @@ type Service struct {
 
 // Slot is one parallel staging environment (agent-<name>).
 type Slot struct {
-	Name       string    // e.g. "development-09"
-	Dir        string    // e.g. /data/app/agent-development-09
-	Domains    []string  // public domains from nginx
-	Branch     string    // git branch of the slot's repo
-	Commit     string    // short commit hash
-	Version    string    // VITE_GIT_FULL_VERSION or tag, if available
-	CommitTime string    // author/commit time of HEAD
-	Services   []Service // deployable services in this slot
+	Name     string    // e.g. "development-09"
+	Dir      string    // e.g. /data/app/agent-development-09
+	Domains  []string  // public domains from nginx
+	Services []Service // deployable services in this slot
+	// AgentVersions lists every "parkee-agent" build uploaded to this env's
+	// MinIO (see ListAgentVersions), newest first. Unlike Services, Agent is
+	// not a server-side process this platform can probe for a live version -
+	// it runs on client machines - so this is shown as a dropdown of every
+	// available build, not a single running version. Nil if the env has no
+	// MinIO credentials configured (see store.Environment.MinIOConfig).
+	AgentVersions []AgentVersion
+	// AgentVersionsError is set when MinIO is configured for this env but the
+	// last lookup failed (unreachable, bad credentials, missing bucket...),
+	// so the card can say so instead of the dropdown just silently vanishing.
+	AgentVersionsError string
 
 	// Desired is the stored desired state ("running" | "stopped"). An env that
 	// was stopped on purpose (by an admin or by auto power) is "stopped",
@@ -70,6 +91,18 @@ func (s Slot) IsStopped() bool { return s.Desired == "stopped" }
 // isStatic is true for the WBO entry: nginx serves it, so it keeps working
 // while the app containers are stopped.
 func (v Service) isStatic() bool { return len(v.wboURLs) > 0 || v.Name == "wbo" }
+
+// DisplayVersion is RunningVersion with the trailing "-<commit>" suffix
+// removed (when RunningCommit was parsed out of it), so the dashboard can
+// show version and commit as two separate pieces of info instead of one
+// opaque string. Falls back to the raw RunningVersion when there's no
+// parsed commit to strip.
+func (v Service) DisplayVersion() string {
+	if v.RunningCommit == "" {
+		return v.RunningVersion
+	}
+	return strings.TrimSuffix(v.RunningVersion, "-"+v.RunningCommit)
+}
 
 // HasLogs reports whether the service's logs can be read somehow - either
 // via a real Docker container (e.g. watersheep/fisherman), or via an admin

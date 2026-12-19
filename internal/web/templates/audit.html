@@ -54,12 +54,12 @@
   {{if .Truncated}}<div class="banner warn">Showing the latest {{len .Entries}} matching entries. Narrow the filters or use Export CSV to get everything.</div>{{end}}
   <table class="audit">
     <thead>
-      <tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Resource</th><th>Metadata</th></tr>
+      <tr><th>Time ({{tzName}})</th><th>Actor</th><th>Action</th><th>Resource</th><th>Metadata</th></tr>
     </thead>
     <tbody>
       {{range .Entries}}
         <tr>
-          <td>{{.CreatedAt}}</td>
+          <td title="{{.CreatedAt}} (UTC)">{{fmtTimeSec .CreatedTime}}</td>
           <td>{{.ActorUsername}}</td>
           <td><span class="tag">{{.Action}}</span></td>
           <td>{{.ResourceType}}{{if .ResourceID}} #{{.ResourceID}}{{end}}</td>

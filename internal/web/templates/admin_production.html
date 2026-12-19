@@ -106,6 +106,19 @@
       <label>wbo Log Path (SSH, optional)
         <input type="text" name="logpath_wbo" placeholder="/var/log/agentweebhook/agent-webhook.log">
       </label>
+      <fieldset class="svc-check">
+        <legend>MinIO (Agent versions, optional)</legend>
+        <label>Endpoint
+          <input type="text" name="minio_endpoint" placeholder="10.20.0.201:6014 (host:port, no scheme)">
+        </label>
+        <label>Access key
+          <input type="text" name="minio_accesskey" placeholder="minioadmin">
+        </label>
+        <label>Secret key
+          <input type="password" name="minio_secretkey" placeholder="••••••••" autocomplete="new-password">
+        </label>
+        <label class="svc-check-mode"><input type="checkbox" name="minio_ssl" value="1"> Use SSL (https)</label>
+      </fieldset>
       <button type="submit" class="btn">Create environment</button>
     </form>
     <p class="hint">For Staging / Staging Automation, pick Auto or Manual per service — the field group
@@ -117,12 +130,21 @@
       (SSH)</b> for a plain absolute file path read directly over SSH using the shared
       <code>production.ssh</code> credentials in config.json (used for <code>0eu</code>, which has no
       HTTP log endpoint at all). If both are filled for the same service, Log URL wins.</p>
+    <p class="hint"><b>MinIO (Agent versions)</b> — the "Agent" app (<code>parkee-agent</code>) runs on
+      client machines, not a server this platform can probe, so there is no live "running version" for
+      it. Instead, every env has its own MinIO instance where <code>deploy.sh</code> uploads each build as
+      <code>agent-&lt;commit hash&gt;.zip</code> under <code>agent-parkee-app/agent/</code> (fixed path,
+      not configurable here). Fill in that env's MinIO endpoint/access key/secret key here to show a
+      dropdown of every uploaded build (newest first) on its dashboard card, so QA/engineers can see which
+      commit versions are available to test — not just the latest one. Leave blank to skip this for an
+      env with no MinIO reachable. Access/secret key are never shown again once saved; leave them blank
+      when editing to keep the existing value, or check "Clear MinIO config" to remove it.</p>
   </section>
 
   <section class="panel">
     <h2>Existing environments</h2>
     <table class="audit">
-      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Log URLs</th><th>Log Paths (SSH)</th><th>Action</th></tr></thead>
+      <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Log URLs</th><th>Log Paths (SSH)</th><th>MinIO</th><th>Action</th></tr></thead>
       <tbody>
         {{range .Envs}}
         {{$env := .}}
@@ -145,6 +167,7 @@
             {{range $.Services}}{{if index $env.LogSSHPaths .}}<div>{{.}}: {{index $env.LogSSHPaths .}}</div>{{end}}{{end}}
             {{if index .LogSSHPaths "wbo"}}<div>wbo: {{index .LogSSHPaths "wbo"}}</div>{{end}}
           </td>
+          <td class="hint">{{if .MinIOConfigured}}{{.MinIOEndpoint}}{{else}}—{{end}}</td>
           <td class="actions">
             <details>
               <summary class="btn small">Edit</summary>
@@ -191,6 +214,26 @@
                 <label>wbo Log Path (SSH, optional)
                   <input type="text" name="logpath_wbo" value="{{index $env.LogSSHPaths "wbo"}}" placeholder="/var/log/agentweebhook/agent-webhook.log">
                 </label>
+                <fieldset class="svc-check">
+                  <legend>MinIO (Agent versions)</legend>
+                  {{if $env.MinIOConfigured}}
+                  <p class="hint">Configured: <code>{{$env.MinIOEndpoint}}</code>{{if $env.MinIOUseSSL}} (SSL){{end}}.
+                    Leave Access/Secret key blank to keep them unchanged.</p>
+                  {{end}}
+                  <label>Endpoint
+                    <input type="text" name="minio_endpoint" value="{{$env.MinIOEndpoint}}" placeholder="10.20.0.201:6014 (host:port, no scheme)">
+                  </label>
+                  <label>Access key
+                    <input type="text" name="minio_accesskey" placeholder="{{if $env.MinIOConfigured}}(unchanged){{else}}minioadmin{{end}}">
+                  </label>
+                  <label>Secret key
+                    <input type="password" name="minio_secretkey" placeholder="{{if $env.MinIOConfigured}}(unchanged){{else}}••••••••{{end}}" autocomplete="new-password">
+                  </label>
+                  <label class="svc-check-mode"><input type="checkbox" name="minio_ssl" value="1" {{if $env.MinIOUseSSL}}checked{{end}}> Use SSL (https)</label>
+                  {{if $env.MinIOConfigured}}
+                  <label class="svc-check-mode"><input type="checkbox" name="minio_clear" value="1"> Clear MinIO config</label>
+                  {{end}}
+                </fieldset>
                 <button type="submit" class="btn small">Save</button>
               </form>
             </details>

@@ -45,7 +45,7 @@
     <p class="hint">Roles &amp; access are managed here, in the app.
       Change a user's role, disable them, or reset their password below.</p>
     <table class="audit">
-      <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Password</th><th>Last login</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Password</th><th>Last login ({{tzName}})</th><th>Actions</th></tr></thead>
       <tbody>
         {{range .Users}}
           <tr>
@@ -54,7 +54,7 @@
             <td><span class="tag">{{.Role}}</span></td>
             <td><span class="tag st-{{if eq .Status "active"}}success{{else}}failed{{end}}">{{.Status}}</span></td>
             <td>{{if .MustResetPassword}}<span class="tag st-failed">must reset</span>{{else}}<span class="tag st-success">set</span>{{end}}</td>
-            <td>{{if .LastLogin.Valid}}{{.LastLogin.String}}{{else}}—{{end}}</td>
+            <td>{{fmtTime .LastLoginTime}}</td>
             <td class="actions">
               <form method="post" action="/admin/users/role">
                 <input type="hidden" name="id" value="{{.ID}}">

@@ -93,7 +93,7 @@ func (s *Service) Start(ctx context.Context, req Request) (*store.Deployment, er
 		return nil, err
 	}
 	job := svc.Job
-	if automation {
+	if automation && !svc.NoAutomationSuffix {
 		job += "-automation"
 	}
 
