@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -50,7 +51,15 @@ type manualEnvRow struct {
 	ProbeURLs   map[string]string // service name (+ "wbo") -> URL (production only)
 	LogURLs     map[string]string // service name (+ "wbo") -> raw-log-text fetch URL, any category
 	LogSSHPaths map[string]string // service name (+ "wbo") -> absolute log file path, read over SSH, any category
-	Overall     string            // live status badge, best-effort (may be "unknown" if never scanned)
+	// MinIOConfigured is whether this env already has MinIO credentials
+	// saved (see store.Environment.MinIOConfig). The secret/access keys
+	// themselves are never sent back to the browser once saved - the
+	// edit form always starts blank, and leaving it blank on update keeps
+	// the existing value (see handleAdminProductionUpdate).
+	MinIOConfigured bool
+	MinIOEndpoint   string // shown as-is (not secret); blank if never configured
+	MinIOUseSSL     bool
+	Overall         string // live status badge, best-effort (may be "unknown" if never scanned)
 }
 
 type adminProductionPage struct {
@@ -93,7 +102,13 @@ func (s *Server) handleAdminProduction(w http.ResponseWriter, r *http.Request) {
 		if overall == "" {
 			overall = "unknown"
 		}
-		rows = append(rows, manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, LogURLs: e.LogURLs, LogSSHPaths: e.LogSSHPaths, Overall: overall})
+		row := manualEnvRow{Name: e.Name, Server: e.Server, Ports: e.Ports, ProbeURLs: e.ProbeURLs, LogURLs: e.LogURLs, LogSSHPaths: e.LogSSHPaths, Overall: overall}
+		if e.MinIOConfig != nil {
+			row.MinIOConfigured = true
+			row.MinIOEndpoint = e.MinIOConfig.Endpoint
+			row.MinIOUseSSL = e.MinIOConfig.UseSSL
+		}
+		rows = append(rows, row)
 	}
 	s.render(w, "admin_production.html", adminProductionPage{
 		Username:     u.Username,
@@ -154,6 +169,112 @@ func (s *Server) collectLogSSHPaths(r *http.Request) map[string]string {
 		}
 	}
 	return out
+}
+
+// minioForm is the "MinIO (Agent versions)" fieldset of the create/edit
+// forms, after normalization (see collectMinIOConfig).
+type minioForm struct {
+	Endpoint  string // normalized host[:port], no scheme; "" = not set / no change
+	AccessKey string
+	SecretKey string
+	UseSSL    bool
+	Clear     bool // "Clear MinIO config" checkbox (edit form only)
+}
+
+// collectMinIOConfig reads and normalizes the minio_* form fields for one
+// env. A blank endpoint means "don't configure / don't change". Because the
+// access/secret key are never echoed back into the edit form once saved, a
+// blank key on update means "keep the existing one" - that merge is done by
+// resolveMinIOUpdate, not here.
+func collectMinIOConfig(r *http.Request) (minioForm, error) {
+	f := minioForm{
+		AccessKey: strings.TrimSpace(r.FormValue("minio_accesskey")),
+		SecretKey: strings.TrimSpace(r.FormValue("minio_secretkey")),
+		UseSSL:    r.FormValue("minio_ssl") == "1",
+		Clear:     r.FormValue("minio_clear") == "1",
+	}
+	endpoint, scheme, err := normalizeMinIOEndpoint(r.FormValue("minio_endpoint"))
+	if err != nil {
+		return minioForm{}, err
+	}
+	f.Endpoint = endpoint
+	// An explicit scheme wins over the checkbox: "https://..." pasted
+	// straight from server.properties must not silently be dialed as http.
+	switch scheme {
+	case "https":
+		f.UseSSL = true
+	case "http":
+		f.UseSSL = false
+	}
+	return f, nil
+}
+
+// normalizeMinIOEndpoint turns what an admin is likely to paste into the
+// bare "host[:port]" minio.New expects. The value in each env's
+// server.properties looks like "minio.endpoint=http://10.20.0.201:6014", and
+// minio.New rejects anything with a scheme - so accepting it as-is would save
+// fine but make every scan fail silently (only a server log line). The
+// scheme, if any, is returned so the caller can derive UseSSL from it.
+func normalizeMinIOEndpoint(raw string) (endpoint, scheme string, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", nil
+	}
+	bad := func() (string, string, error) {
+		return "", "", errors.New("invalid MinIO endpoint \"" + raw + "\": use host:port, e.g. \"10.20.0.201:6014\" (an http:// or https:// prefix is also accepted, but no path)")
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return bad()
+	}
+	toParse := raw
+	if i := strings.Index(raw, "://"); i >= 0 {
+		scheme = strings.ToLower(raw[:i])
+		if scheme != "http" && scheme != "https" {
+			return bad()
+		}
+	} else {
+		toParse = "//" + raw
+	}
+	u, perr := url.Parse(toParse)
+	if perr != nil || u.Host == "" || u.Hostname() == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return bad()
+	}
+	if p := u.Port(); p != "" {
+		n, convErr := strconv.Atoi(p)
+		if convErr != nil || n < 1 || n > 65535 {
+			return bad()
+		}
+	}
+	return u.Host, scheme, nil
+}
+
+// resolveMinIOUpdate decides what to store for an edit-form submission.
+// Returns (cfg, change, err): change=false means "leave the stored value
+// alone" (nothing entered); change=true with cfg=nil means "clear it".
+// Blank keys fall back to the existing stored ones - but only if there IS an
+// existing config: setting an endpoint for the first time without keys
+// would store a config that can never authenticate.
+func resolveMinIOUpdate(f minioForm, existing *store.MinIOConfig) (*store.MinIOConfig, bool, error) {
+	if f.Clear {
+		return nil, true, nil
+	}
+	if f.Endpoint == "" {
+		return nil, false, nil
+	}
+	cfg := &store.MinIOConfig{Endpoint: f.Endpoint, AccessKey: f.AccessKey, SecretKey: f.SecretKey, UseSSL: f.UseSSL}
+	if existing != nil {
+		if cfg.AccessKey == "" {
+			cfg.AccessKey = existing.AccessKey
+		}
+		if cfg.SecretKey == "" {
+			cfg.SecretKey = existing.SecretKey
+		}
+	}
+	if cfg.AccessKey == "" || cfg.SecretKey == "" {
+		return nil, false, errors.New("MinIO access key and secret key are required when setting an endpoint for the first time")
+	}
+	return cfg, true, nil
 }
 
 // validateLogSSHPaths rejects anything that is not an absolute path, so a
@@ -242,6 +363,19 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	minio, err := collectMinIOConfig(r)
+	if err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
+	// No existing config on create, so resolveMinIOUpdate requires both keys
+	// whenever an endpoint is given (the "Clear" checkbox isn't on this form).
+	minio.Clear = false
+	minioCfg, minioSet, err := resolveMinIOUpdate(minio, nil)
+	if err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 
 	if err := s.st.CreateManualEnvFull(name, server, ports, probeURLs, logURLs, logSSHPaths); err != nil {
 		if err == store.ErrEnvExists {
@@ -251,14 +385,21 @@ func (s *Server) handleAdminProductionCreate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	minioNote := ""
+	if minioSet {
+		if err := s.st.UpdateMinIOConfig(name, minioCfg); err != nil {
+			minioSet = false
+			minioNote = " WARNING: MinIO config was not saved (" + err.Error() + ") - set it again via Edit."
+		}
+	}
 	_ = s.st.Audit(actor.ID, actor.Username, "CREATE_MANUAL_ENV", "env", name,
-		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs, "logURLs": logURLs, "logSSHPaths": logSSHPaths})
+		map[string]any{"server": server, "ports": ports, "probeURLs": probeURLs, "logURLs": logURLs, "logSSHPaths": logSSHPaths, "minioConfigured": minioSet})
 	// NOT r.Context(): it is cancelled as soon as this handler returns (right
 	// after the redirect below), which would abort every in-flight probe (for
 	// EVERY env, staging/automation/production alike - refreshStatus scans all
 	// three at once) and show them all as down/timeout for one cycle.
 	go s.refreshStatus(context.Background())
-	redirectTo(w, r, "/admin/production", "Created environment \""+name+"\" ("+server+"). Deploys use the same Jenkins job as staging (ENV="+name+").", "")
+	redirectTo(w, r, "/admin/production", "Created environment \""+name+"\" ("+server+"). Deploys use the same Jenkins job as staging (ENV="+name+")."+minioNote, "")
 }
 
 func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Request) {
@@ -292,6 +433,25 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	// Resolve MinIO before writing anything, so an invalid MinIO field
+	// rejects the whole update instead of leaving it half-applied.
+	minio, err := collectMinIOConfig(r)
+	if err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
+	var existingMinIO *store.MinIOConfig
+	if env, err := s.st.GetEnvironment(name); err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	} else if env != nil {
+		existingMinIO = env.MinIOConfig
+	}
+	minioCfg, minioChange, err := resolveMinIOUpdate(minio, existingMinIO)
+	if err != nil {
+		redirectTo(w, r, "/admin/production", "", err.Error())
+		return
+	}
 	if err := s.st.UpdateProbeURLs(name, probeURLs); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
@@ -304,12 +464,19 @@ func (s *Server) handleAdminProductionUpdate(w http.ResponseWriter, r *http.Requ
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
+	if minioChange {
+		if err := s.st.UpdateMinIOConfig(name, minioCfg); err != nil {
+			redirectTo(w, r, "/admin/production", "", err.Error())
+			return
+		}
+	}
 	if err := s.st.UpdatePorts(name, ports); err != nil {
 		redirectTo(w, r, "/admin/production", "", err.Error())
 		return
 	}
 	_ = s.st.Audit(actor.ID, actor.Username, "UPDATE_MANUAL_ENV", "env", name,
-		map[string]any{"ports": ports, "probeURLs": probeURLs, "logURLs": logURLs, "logSSHPaths": logSSHPaths})
+		map[string]any{"ports": ports, "probeURLs": probeURLs, "logURLs": logURLs, "logSSHPaths": logSSHPaths,
+			"minioCleared": minioChange && minioCfg == nil, "minioConfigured": minioChange && minioCfg != nil})
 	// See the comment in handleAdminProductionCreate: must not use r.Context().
 	go s.refreshStatus(context.Background())
 	redirectTo(w, r, "/admin/production", "Updated \""+name+"\".", "")

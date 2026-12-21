@@ -11,9 +11,12 @@ This repository is built in 5 phases (see `../staging_self_service_platform_plan
 ## Phase 1 — read-only dashboard
 
 - Discovers staging **slots** by reading `/data/app/agent-*`.
-- Shows, per slot: container status/health (`docker ps`), current **branch +
-  commit + version** (from the slot's git repo / `.env` `VITE_GIT_*`), and the
-  public **domains** (parsed from nginx `sites-enabled`).
+- Shows, per slot: each service's health and the **version + commit actually
+  running** (from its own `/actuator/info` `build.version`, e.g.
+  `v3.17.0-252c29e434`, or WBO's `details.json`), the public **domains**
+  (parsed from nginx `sites-enabled`), and, if MinIO is configured for the env,
+  a dropdown of every uploaded **Agent** build (see `/admin/production`).
+  There is no slot-level branch/commit: the services are separate repos/jars.
 - Read-only: the dashboard itself never changes anything on staging (deploys
   and env stop/start are separate features, see below).
 
@@ -105,10 +108,12 @@ docker compose up -d   # uses the loaded image (comment out `build: .` in
   deployments, audit). Back this directory up.
 - `/var/run/docker.sock` (read-write) — `docker ps`/`inspect` for slot status,
   and `docker compose stop|start` for the env power page.
-- `/data/app` (ro) — read slot git repos/`.env` for version info.
-- `/etc/nginx/sites-enabled` (ro) — read domain mappings per slot.
+- `/data/app` (ro) — slot dirs (`.env` for the first inventory seed, nginx
+  `root` mapping for WBO).
+- `/etc/nginx/sites-enabled` + `sites-available` (ro) — domain mappings per slot.
+- Optional: a host backup directory → `/app/backup` (see [Backup](#backup)).
 
-Resource limits are kept low (192 MB / 0.5 CPU) since the host is busy.
+Resource limits are kept low (192 MB / 1 CPU, `GOMAXPROCS=1`) since the host is busy.
 A `healthcheck` hits `/healthz` so `docker compose ps` shows real status.
 
 ### Updating
@@ -135,10 +140,11 @@ go run . -config config.json
 | `listen` | HTTP listen address (default `:8088`) |
 | `discovery.appRoot` | dir holding `agent-<slot>` folders |
 | `discovery.slotDirPrefix` | slot folder prefix (`agent-`) |
-| `discovery.repoSubdir` | git repo subfolder used for version info |
 | `discovery.nginxSitesDir` | nginx sites-enabled dir for domains |
 | `discovery.services` | deployable service names per slot |
-| `discovery.refreshSeconds` | dashboard auto-refresh interval |
+| `discovery.statusSeconds` | status check interval, also the dashboard auto-refresh (default 120) |
+| `backup.dir` | directory (inside the container) for the automatic DB backup; empty = off |
+| `backup.intervalHours` | hours between backups (default 24) |
 | `api.keys` | static API keys for the read-only `/api/v1` (see [REST API](#rest-api-apiv1)) |
 | `hiddenSlots` | slot names to hide (legacy/dead) |
 
@@ -340,8 +346,24 @@ Update `deploy.jenkinsToken` in `config.json` and restart. The token is a secret
 never commit it. The token in `deploy-to-staging.md` is leaked — rotate it.
 
 ### Backup
-Back up the SQLite file at `dbPath` (users, bookings, deployments, audit). The
-app only appends; copying the file while stopped is a safe backup.
+The SQLite DB at `dbPath` holds everything (users, bookings, deployments,
+audit, env config incl. MinIO keys). The app backs it up by itself:
+
+1. Pick a host directory **outside** `./data` (ideally another disk).
+2. In `docker-compose.yml`, un-comment `- <HOST_BACKUP_DIR>:/app/backup` and
+   replace `<HOST_BACKUP_DIR>` with that directory.
+3. In `config.json` set `"backup": {"dir": "/app/backup", "intervalHours": 24}`.
+4. `docker compose up -d --build`. The log shows `backup: every 24h0m0s to
+   /app/backup`, then about a minute later `backup: wrote /app/backup/platform-backup.db`.
+
+Only **one** backup is kept (`platform-backup.db`, replaced each run). It is
+taken with SQLite `VACUUM INTO`, so it is consistent even while the app is
+running. A failed run logs `backup: FAILED: ...` and keeps the previous file.
+The file is `0600` (it contains password hashes and MinIO keys).
+
+**Restore:** stop the container, copy `platform-backup.db` over
+`data/platform.db`, delete `data/platform.db-wal` and `data/platform.db-shm`
+if present, start again.
 
 ### Logs
 The platform logs to stdout (`docker compose logs staging-platform`). Business

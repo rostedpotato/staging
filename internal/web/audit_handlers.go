@@ -178,11 +178,18 @@ func (s *Server) handleAuditExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"id", "time_utc", "actor", "action", "resource_type", "resource_id", "metadata"})
+	// time_utc stays first and unchanged (machine-readable, sortable, and
+	// what existing consumers of this export expect); the local-time column
+	// is appended at the end so it doesn't shift any existing column.
+	_ = cw.Write([]string{"id", "time_utc", "actor", "action", "resource_type", "resource_id", "metadata", "time_local"})
 	for _, e := range entries {
+		local := ""
+		if t := e.CreatedTime(); !t.IsZero() {
+			local = t.In(bookingLoc).Format("2006-01-02 15:04:05 MST")
+		}
 		_ = cw.Write([]string{
 			fmt.Sprintf("%d", e.ID), e.CreatedAt, e.ActorUsername, e.Action,
-			e.ResourceType, e.ResourceID, e.Metadata,
+			e.ResourceType, e.ResourceID, e.Metadata, local,
 		})
 	}
 	cw.Flush()

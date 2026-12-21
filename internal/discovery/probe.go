@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -43,6 +44,24 @@ type probeResult struct {
 	Up      bool
 	Version string // build.version from /actuator/info
 	Status  string // human line shown on the dashboard
+}
+
+// runningCommitRe matches the "<version>-<hash>" shape produced by the apps'
+// Gradle build (gradle-git-version + Spring Boot bootBuildInfo), e.g.
+// "v3.17.0-252c29e434" -> hash "252c29e434". The hash is required to be at
+// least 7 hex chars (a real short/long git SHA) so an ordinary semver-ish
+// suffix like "v1.2.0-rc1" or "v1.2.0-SNAPSHOT" is never mistaken for one.
+var runningCommitRe = regexp.MustCompile(`-([0-9a-f]{7,40})$`)
+
+// parseRunningCommit extracts the trailing commit hash from a RunningVersion
+// string, or "" if it doesn't match that shape (e.g. empty, or a version
+// with no git-hash suffix at all).
+func parseRunningCommit(version string) string {
+	m := runningCommitRe.FindStringSubmatch(version)
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }
 
 // probeActuator does the equivalent of

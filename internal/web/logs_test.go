@@ -678,3 +678,109 @@ func TestDashboard_ShowsLogsLinksForContainersOnly(t *testing.T) {
 		t.Fatal("dashboard must not render logs link for static wbo service")
 	}
 }
+
+// An env with MinIO credentials configured shows a dropdown of every
+// uploaded Agent build (see discovery.ListAgentVersions / admin_production's
+// "MinIO (Agent versions)" field) - not just the newest one, since QA/
+// engineers need to pick an older build to test against too.
+func TestDashboard_ShowsAgentVersionsDropdown(t *testing.T) {
+	const body = `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>agent-parkee-app</Name>
+  <Prefix>agent/</Prefix>
+  <Contents>
+    <Key>agent/agent-7e9dfaebb976f15f5d23e3f73882b205ef7464e7.zip</Key>
+    <LastModified>2026-12-11T07:27:20.000Z</LastModified>
+    <ETag>"a"</ETag>
+    <Size>23592960</Size>
+  </Contents>
+  <Contents>
+    <Key>agent/agent-8d9fd4822e60401a232b5ea599b9a6b543bafbed.zip</Key>
+    <LastModified>2026-12-15T06:20:51.000Z</LastModified>
+    <ETag>"b"</ETag>
+    <Size>23592960</Size>
+  </Contents>
+</ListBucketResult>`
+	minioSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.Write([]byte(body))
+	}))
+	defer minioSrv.Close()
+
+	ts, st := newTestServer(t, "dev-04")
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	resp := post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":            {"dev-04"},
+		"minio_endpoint":  {minioSrv.Listener.Addr().String()},
+		"minio_accesskey": {"ak"},
+		"minio_secretkey": {"sk"},
+	})
+	resp.Body.Close()
+
+	// Wait for refreshStatus (triggered by the update handler) to complete.
+	deadline := time.Now().Add(5 * time.Second)
+	var page string
+	for time.Now().Before(deadline) {
+		r, err := admin.Get(ts.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page = readBody(t, r)
+		if strings.Contains(page, "Agent versions") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(page, "Agent versions") {
+		t.Fatal("dashboard missing Agent versions dropdown")
+	}
+	if !strings.Contains(page, "8d9fd4822e60401a232b5ea599b9a6b543bafbed") {
+		t.Fatal("dashboard missing newest agent commit hash")
+	}
+	if !strings.Contains(page, "7e9dfaebb976f15f5d23e3f73882b205ef7464e7") {
+		t.Fatal("dashboard missing older agent commit hash")
+	}
+	// Binary units like the MinIO console (23592960 B = 22.5 MiB), not SI "24 MB".
+	if !strings.Contains(page, "22 MiB") {
+		t.Fatal("dashboard should show agent build size in MiB")
+	}
+}
+
+// A MinIO that is configured but failing shows a reason on the card instead
+// of the dropdown silently disappearing.
+func TestDashboard_ShowsAgentVersionsError(t *testing.T) {
+	minioSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied.</Message></Error>`))
+	}))
+	defer minioSrv.Close()
+
+	ts, st := newTestServer(t, "dev-04")
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+	resp := post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":            {"dev-04"},
+		"minio_endpoint":  {minioSrv.Listener.Addr().String()},
+		"minio_accesskey": {"ak"},
+		"minio_secretkey": {"sk"},
+	})
+	resp.Body.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	var page string
+	for time.Now().Before(deadline) {
+		r, err := admin.Get(ts.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page = readBody(t, r)
+		if strings.Contains(page, "MinIO error") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(page, "Agent versions: MinIO error (AccessDenied") {
+		t.Fatal("dashboard missing MinIO error line for a failing lookup")
+	}
+}

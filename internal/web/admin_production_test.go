@@ -160,6 +160,195 @@ func TestAdminProduction_LogSSHPaths(t *testing.T) {
 	}
 }
 
+// MinIO (Agent versions) credentials must be collected, validated, persisted,
+// and never echoed back once saved - leaving access/secret key blank on
+// update keeps the existing value (see collectMinIOConfig).
+func TestAdminProduction_MinIOConfig(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	resp := post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":            {"0eu"},
+		"minio_endpoint":  {"10.20.0.201:6014"},
+		"minio_accesskey": {"superSecretAccessKeyXYZ"},
+		"minio_secretkey": {"superSecretSecretKeyXYZ"},
+	})
+	resp.Body.Close()
+
+	env, err := st.GetEnvironment("0eu")
+	if err != nil || env == nil {
+		t.Fatalf("env not created: %v, %+v", err, env)
+	}
+	if env.MinIOConfig == nil || env.MinIOConfig.Endpoint != "10.20.0.201:6014" ||
+		env.MinIOConfig.AccessKey != "superSecretAccessKeyXYZ" || env.MinIOConfig.SecretKey != "superSecretSecretKeyXYZ" {
+		t.Fatalf("minio config not stored correctly: %+v", env.MinIOConfig)
+	}
+
+	// Creating with an endpoint but no keys is rejected (no existing secret
+	// to fall back to on create).
+	resp = post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":           {"0zz"},
+		"minio_endpoint": {"10.20.0.201:6099"},
+	})
+	loc := resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect for endpoint without keys, got %s", loc)
+	}
+
+	// The admin page must never echo the saved access/secret key back out.
+	page := body(t, admin, ts.URL+"/admin/production")
+	if strings.Contains(page, "superSecretAccessKeyXYZ") || strings.Contains(page, "superSecretSecretKeyXYZ") {
+		t.Fatalf("admin page must not echo back the saved MinIO access/secret key")
+	}
+
+	// Update with endpoint changed but keys left blank keeps the existing
+	// secret (not wiped to empty).
+	resp = post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":           {"0eu"},
+		"minio_endpoint": {"10.20.0.201:6999"},
+	})
+	resp.Body.Close()
+	env, _ = st.GetEnvironment("0eu")
+	if env.MinIOConfig.Endpoint != "10.20.0.201:6999" {
+		t.Fatalf("endpoint not updated: %+v", env.MinIOConfig)
+	}
+	if env.MinIOConfig.AccessKey != "superSecretAccessKeyXYZ" || env.MinIOConfig.SecretKey != "superSecretSecretKeyXYZ" {
+		t.Fatalf("keys should be unchanged when left blank on update, got %+v", env.MinIOConfig)
+	}
+
+	// Clearing removes it entirely.
+	resp = post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":        {"0eu"},
+		"minio_clear": {"1"},
+	})
+	resp.Body.Close()
+	env, _ = st.GetEnvironment("0eu")
+	if env.MinIOConfig != nil {
+		t.Fatalf("expected MinIOConfig cleared, got %+v", env.MinIOConfig)
+	}
+}
+
+func TestNormalizeMinIOEndpoint(t *testing.T) {
+	cases := []struct {
+		raw, wantEndpoint, wantScheme string
+		wantErr                       bool
+	}{
+		{"10.20.0.201:6014", "10.20.0.201:6014", "", false},
+		{"  10.20.0.201:6014  ", "10.20.0.201:6014", "", false},
+		// Pasted straight from server.properties (minio.endpoint=...).
+		{"http://10.20.0.201:6014", "10.20.0.201:6014", "http", false},
+		{"http://10.20.0.201:6014/", "10.20.0.201:6014", "http", false},
+		{"HTTPS://minio.pos-parkee.local:9000", "minio.pos-parkee.local:9000", "https", false},
+		{"minio.local", "minio.local", "", false},
+		{"", "", "", false},
+		{"ftp://10.20.0.201:6014", "", "", true},
+		{"http://10.20.0.201:6014/agent-parkee-app", "", "", true}, // path not allowed
+		{"10.20.0.201:99999", "", "", true},                        // bad port
+		{"10.20.0.201:abc", "", "", true},
+		{"10.20.0.201 6014", "", "", true},
+		{"http://", "", "", true},
+		{"user:pass@10.20.0.201:6014", "", "", true},
+	}
+	for _, c := range cases {
+		ep, scheme, err := normalizeMinIOEndpoint(c.raw)
+		if (err != nil) != c.wantErr {
+			t.Errorf("normalizeMinIOEndpoint(%q) err=%v, wantErr=%v", c.raw, err, c.wantErr)
+			continue
+		}
+		if err == nil && (ep != c.wantEndpoint || scheme != c.wantScheme) {
+			t.Errorf("normalizeMinIOEndpoint(%q) = (%q, %q), want (%q, %q)", c.raw, ep, scheme, c.wantEndpoint, c.wantScheme)
+		}
+	}
+}
+
+func TestResolveMinIOUpdate(t *testing.T) {
+	existing := &store.MinIOConfig{Endpoint: "old:1", AccessKey: "ak", SecretKey: "sk"}
+
+	// Nothing entered: leave the stored value alone.
+	if cfg, change, err := resolveMinIOUpdate(minioForm{}, existing); err != nil || change || cfg != nil {
+		t.Fatalf("blank form: got (%+v, %v, %v), want no change", cfg, change, err)
+	}
+	// Clear wins, even with an endpoint typed in.
+	if cfg, change, err := resolveMinIOUpdate(minioForm{Endpoint: "x:1", Clear: true}, existing); err != nil || !change || cfg != nil {
+		t.Fatalf("clear: got (%+v, %v, %v), want change to nil", cfg, change, err)
+	}
+	// Blank keys fall back to the existing ones.
+	cfg, change, err := resolveMinIOUpdate(minioForm{Endpoint: "new:2"}, existing)
+	if err != nil || !change || cfg.Endpoint != "new:2" || cfg.AccessKey != "ak" || cfg.SecretKey != "sk" {
+		t.Fatalf("keep keys: got (%+v, %v, %v)", cfg, change, err)
+	}
+	// First-time setup without keys is rejected (B2): nothing to fall back to.
+	if _, _, err := resolveMinIOUpdate(minioForm{Endpoint: "new:2"}, nil); err == nil {
+		t.Fatal("expected error for endpoint without keys and no existing config")
+	}
+	if _, _, err := resolveMinIOUpdate(minioForm{Endpoint: "new:2", AccessKey: "ak"}, nil); err == nil {
+		t.Fatal("expected error for endpoint with only an access key and no existing config")
+	}
+}
+
+// B1: the http:// form found in each env's server.properties must be saved
+// as the bare host:port minio.New needs, with UseSSL following the scheme.
+// B2: an existing env that never had MinIO configured must reject an
+// endpoint without keys on update, and must not be half-updated.
+func TestAdminProduction_MinIOEndpointNormalizedAndFirstTimeKeysRequired(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+
+	resp := post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":            {"0eu"},
+		"minio_endpoint":  {"https://10.20.0.201:6014"},
+		"minio_accesskey": {"ak"},
+		"minio_secretkey": {"sk"},
+	})
+	resp.Body.Close()
+	env, _ := st.GetEnvironment("0eu")
+	if env == nil || env.MinIOConfig == nil || env.MinIOConfig.Endpoint != "10.20.0.201:6014" || !env.MinIOConfig.UseSSL {
+		t.Fatalf("expected normalized endpoint with SSL from https://, got %+v", env)
+	}
+
+	// A path is rejected, and the env is not created.
+	resp = post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":            {"0zz"},
+		"minio_endpoint":  {"http://10.20.0.201:6014/agent-parkee-app"},
+		"minio_accesskey": {"ak"},
+		"minio_secretkey": {"sk"},
+	})
+	loc := resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect for endpoint with a path, got %s", loc)
+	}
+	if e, _ := st.GetEnvironment("0zz"); e != nil {
+		t.Fatal("env must not be created with an invalid MinIO endpoint")
+	}
+
+	// An env with no MinIO yet: endpoint without keys on update is rejected,
+	// and nothing else in that same submission is applied either.
+	resp = post(t, admin, ts.URL+"/admin/production/create", url.Values{
+		"name":               {"0ab"},
+		"logpath_watersheep": {"/var/log/a.log"},
+	})
+	resp.Body.Close()
+	resp = post(t, admin, ts.URL+"/admin/production/update", url.Values{
+		"name":               {"0ab"},
+		"logpath_watersheep": {"/var/log/b.log"},
+		"minio_endpoint":     {"http://10.20.0.201:6014"},
+	})
+	loc = resp.Header.Get("Location")
+	resp.Body.Close()
+	if !strings.Contains(loc, "error=") {
+		t.Fatalf("expected error redirect for first-time endpoint without keys, got %s", loc)
+	}
+	env, _ = st.GetEnvironment("0ab")
+	if env.MinIOConfig != nil {
+		t.Fatalf("MinIO config must not be stored without keys, got %+v", env.MinIOConfig)
+	}
+	if env.LogSSHPaths["watersheep"] != "/var/log/a.log" {
+		t.Fatalf("rejected update must not be half-applied, got %+v", env.LogSSHPaths)
+	}
+}
+
 func TestAdminProduction_CreateStagingCategory(t *testing.T) {
 	ts, st := newTestServer(t)
 	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)

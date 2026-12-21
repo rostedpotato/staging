@@ -75,6 +75,11 @@ services:
       # config can't be read, and no domain (so no WBO url) is found.
       - /etc/nginx/sites-enabled:/etc/nginx/sites-enabled:ro  # domain mapping
       - /etc/nginx/sites-available:/etc/nginx/sites-available:ro  # symlink targets
+      # Automatic DB backup (config.json backup.dir). To enable: replace
+      # <HOST_BACKUP_DIR> with a host directory OUTSIDE ./data (ideally another
+      # disk), uncomment the line, and set "backup": {"dir": "/app/backup"}.
+      # One file is kept: /app/backup/platform-backup.db, replaced each run.
+      # - <HOST_BACKUP_DIR>:/app/backup
       # SSH key of the host user that can `ssh parkee@<automation host>`.
       # Used only by admin-triggered discovery (automation.ssh.keyPath).
       - /home/parkee/.ssh/id_rsa:/app/secrets/automation_key:ro

@@ -72,7 +72,6 @@ func newTestServerFull(t *testing.T, opt func(*testConfig), slots ...string) (*S
 	cfg.API.Keys = tc.apiKeys
 	cfg.Discovery.AppRoot = appRoot
 	cfg.Discovery.SlotDirPrefix = "agent-"
-	cfg.Discovery.RepoSubdir = "parkee-agent-backoffice"
 	cfg.Discovery.NginxSitesDir = t.TempDir()
 	cfg.Discovery.DockerBin = tc.dockerBin
 	cfg.Discovery.Services = []string{"watersheep", "fisherman"}

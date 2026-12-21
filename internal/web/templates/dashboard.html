@@ -144,11 +144,6 @@
     <span class="badge {{.Overall}}">{{.Overall}}</span>
   </div>
 
-  <div class="row"><span class="k">Branch</span><span class="v">{{if .Branch}}{{.Branch}}{{else}}—{{end}}</span></div>
-  <div class="row"><span class="k">Commit</span><span class="v">{{if .Commit}}<code>{{.Commit}}</code>{{else}}—{{end}}</span></div>
-  {{if .Version}}<div class="row"><span class="k">Version</span><span class="v">{{.Version}}</span></div>{{end}}
-  {{if .CommitTime}}<div class="row"><span class="k">Committed</span><span class="v">{{.CommitTime}}</span></div>{{end}}
-
   <div class="services">
     {{$env := .Name}}
     {{range .Services}}
@@ -157,12 +152,26 @@
         <span class="svc-name">{{.Name}}</span>
         <span class="svc-status">
           {{if .Found}}{{.Status}}{{if .HostPort}} · :{{.HostPort}}{{end}}{{else}}not found{{end}}
-          {{if .RunningVersion}} · running <code>{{.RunningVersion}}</code>{{end}}
+          {{if .RunningVersion}} · running <code>{{.DisplayVersion}}</code>{{if .RunningCommit}} · commit <code>{{.RunningCommit}}</code>{{end}}{{end}}
         </span>
         {{if .HasLogs}}<a class="svc-log" href="/logs?env={{$env}}&amp;service={{.Name}}" title="View {{.Name}} logs">logs</a>{{end}}
       </div>
     {{end}}
   </div>
+
+  {{if .AgentVersions}}
+  <details class="agent-versions-dropdown">
+    <summary class="btn small">Agent versions ▾ ({{len .AgentVersions}})</summary>
+    <ul class="agent-versions-list">
+      {{range .AgentVersions}}
+        <li><code class="agent-commit" title="{{.CommitHash}}">{{.CommitHash}}</code>
+          <span class="agent-meta">{{humanSize .SizeBytes}} · {{fmtTime .LastModified}}</span></li>
+      {{end}}
+    </ul>
+  </details>
+  {{else if .AgentVersionsError}}
+  <div class="agent-versions-error" title="{{.AgentVersionsError}}">Agent versions: MinIO error ({{.AgentVersionsError}})</div>
+  {{end}}
 
   <div class="booking">
     {{if .Booking}}

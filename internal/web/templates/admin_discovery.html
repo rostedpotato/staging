@@ -87,7 +87,7 @@
   <section class="panel">
     <h2>Known envs</h2>
     <table class="audit">
-      <thead><tr><th>Env</th><th>Server</th><th>Status</th><th>Ports</th><th>Last seen</th></tr></thead>
+      <thead><tr><th>Env</th><th>Server</th><th>Status</th><th>Ports</th><th>Last seen ({{tzName}})</th></tr></thead>
       <tbody>
         {{range .Envs}}
           <tr>
@@ -95,7 +95,7 @@
             <td>{{.Server}}</td>
             <td><span class="tag {{if eq .Status "active"}}st-success{{else}}st-failed{{end}}">{{.Status}}</span></td>
             <td>{{range $svc, $p := .Ports}}{{$svc}}:{{$p}} {{else}}—{{end}}</td>
-            <td>{{.LastSeen}}</td>
+            <td>{{fmtTimeSec .LastSeenTime}}</td>
           </tr>
         {{else}}
           <tr><td colspan="5" class="empty">No envs yet. Run discovery and save the result.</td></tr>
@@ -107,7 +107,7 @@
   <section class="panel">
     <h2>Recent runs</h2>
     <table class="audit">
-      <thead><tr><th>#</th><th>By</th><th>Servers</th><th>Status</th><th>Started</th><th>Decided by</th><th>Error</th></tr></thead>
+      <thead><tr><th>#</th><th>By</th><th>Servers</th><th>Status</th><th>Started ({{tzName}})</th><th>Decided by</th><th>Error</th></tr></thead>
       <tbody>
         {{range .Recent}}
           <tr>
@@ -115,7 +115,7 @@
             <td>{{.StartedBy}}</td>
             <td>{{range $i, $s := .Servers}}{{if $i}}, {{end}}{{$s}}{{end}}</td>
             <td><span class="tag">{{.Status}}</span></td>
-            <td>{{.StartedAt}}</td>
+            <td>{{fmtTimeSec .StartedTime}}</td>
             <td>{{.DecidedBy}}</td>
             <td>{{.Error}}</td>
           </tr>

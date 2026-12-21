@@ -4,7 +4,6 @@
   "discovery": {
     "appRoot": "/data/app",
     "slotDirPrefix": "agent-",
-    "repoSubdir": "parkee-agent-backoffice",
     "nginxSitesDir": "/etc/nginx/sites-enabled",
     "dockerBin": "docker",
     "services": [
@@ -45,11 +44,22 @@
         "label": "Web Backoffice",
         "job": "deploy-wbo",
         "tagParam": false
+      },
+      {
+        "key": "agent",
+        "label": "Agent",
+        "job": "deploy-agent",
+        "tagParam": false,
+        "noAutomationSuffix": true
       }
     ]
   },
   "api": {
     "keys": []
+  },
+  "backup": {
+    "dir": "",
+    "intervalHours": 24
   },
   "hiddenSlots": [],
   "automation": {

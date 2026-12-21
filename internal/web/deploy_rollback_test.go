@@ -52,7 +52,6 @@ func newDeployTestServer(t *testing.T, slots ...string) (*httptest.Server, *stor
 	cfg.Auth.SessionTTLHours = 1
 	cfg.Discovery.AppRoot = appRoot
 	cfg.Discovery.SlotDirPrefix = "agent-"
-	cfg.Discovery.RepoSubdir = "parkee-agent-backoffice"
 	cfg.Discovery.NginxSitesDir = t.TempDir()
 	cfg.Discovery.DockerBin = "true"
 	cfg.Deploy.Enabled = true

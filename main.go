@@ -79,6 +79,7 @@ func main() {
 	// Automatic stop/start of idle envs; does nothing until an admin switches
 	// it on at /admin/envs.
 	srv.StartAutoPowerLoop(statusCtx)
+	startBackupLoop(statusCtx, st, cfg.Backup)
 
 	httpSrv := &http.Server{
 		Addr:    cfg.Listen,
@@ -106,6 +107,47 @@ func main() {
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
 	log.Println("shut down")
+}
+
+// startBackupLoop writes a database backup (store.Backup, one file kept)
+// shortly after startup and then every cfg.IntervalHours. Disabled when
+// cfg.Dir is empty. A failed backup is only logged: the app keeps running
+// and the previous backup file is left untouched.
+func startBackupLoop(ctx context.Context, st *store.Store, cfg config.Backup) {
+	if cfg.Dir == "" {
+		log.Printf("backup: disabled (set backup.dir in config.json to enable)")
+		return
+	}
+	interval := time.Duration(cfg.IntervalHours) * time.Hour
+	backup := func() {
+		start := time.Now()
+		path, err := st.Backup(cfg.Dir)
+		if err != nil {
+			log.Printf("backup: FAILED: %v", err)
+			return
+		}
+		log.Printf("backup: wrote %s in %s", path, time.Since(start).Round(time.Millisecond))
+	}
+	go func() {
+		// Not right at startup: let the status loop's first scan finish first.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+		backup()
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				backup()
+			}
+		}
+	}()
+	log.Printf("backup: every %s to %s (one file kept)", interval, cfg.Dir)
 }
 
 // seedEnvironments fills an empty inventory from slot .env files and

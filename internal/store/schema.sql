@@ -153,6 +153,16 @@ CREATE TABLE IF NOT EXISTS environments (
     -- discovery.FetchSSHLogTail. Existing DBs get this column from Open()
     -- (ensureColumn).
     log_ssh_paths TEXT NOT NULL DEFAULT '{}',
+    -- MinIO credentials used to list Agent versions (the "parkee-agent" zip
+    -- archives uploaded by deploy.sh, under bucket agent-parkee-app/agent/
+    -- on this env's own MinIO instance - every env has its own, different
+    -- endpoint/credentials). JSON {"endpoint":"...","accessKey":"...",
+    -- "secretKey":"...","useSSL":false}, or "" if not configured (then no
+    -- Agent versions dropdown is shown on the dashboard for this env). See
+    -- /admin/production's "MinIO (Agent versions)" field and
+    -- discovery.ListAgentVersions. Existing DBs get this column from Open()
+    -- (ensureColumn).
+    minio_config TEXT NOT NULL DEFAULT '',
     first_seen TEXT NOT NULL,
     last_seen  TEXT NOT NULL,
     updated_at TEXT NOT NULL

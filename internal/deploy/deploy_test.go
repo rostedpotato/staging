@@ -168,6 +168,33 @@ func TestRequireBooking_Automation(t *testing.T) {
 	}
 }
 
+// The "agent" service's single Jenkins job already accepts any env category
+// via its own ENV choice parameter, so it must be called as "deploy-agent"
+// even for an automation-category env - never "deploy-agent-automation".
+func TestDeployAgent_NoAutomationJobSuffix(t *testing.T) {
+	prov := &mockProvider{result: "SUCCESS"}
+	svc, st := newTestSvc(t, prov, false)
+	svc.cfg.Deploy.Services = append(svc.cfg.Deploy.Services,
+		config.DeployService{Key: "agent", Label: "Agent", Job: "deploy-agent", TagParam: false, NoAutomationSuffix: true})
+	if err := st.ApplyEnvChanges([]store.EnvChange{{Name: "0vt", Server: store.ServerAutomation, Kind: "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	u := mkUser(t, st, "alice")
+
+	dep, err := svc.Start(context.Background(), Request{
+		Slot: "0vt", Service: "agent", RefType: "branch", Ref: "master", UserID: u.ID, Username: u.Username,
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if dep.JenkinsJob != "deploy-agent" {
+		t.Fatalf("expected job deploy-agent (no -automation suffix), got %q", dep.JenkinsJob)
+	}
+	// ws on an automation env still gets the "-automation" suffix as before
+	// (regression covered by TestRequireBooking_Automation); this test only
+	// needs to prove "agent" is the one exception.
+}
+
 // A deployment left queued/running by a previous platform run is picked up
 // again on start, finishes, and releases its slot lock.
 func TestResumeActive(t *testing.T) {

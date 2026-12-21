@@ -80,6 +80,18 @@ code { background: #0c0e13; padding: 1px 6px; border-radius: 4px; }
 .linear-urls { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .linear-link { color: #8ab4ff; text-decoration: none; white-space: nowrap; }
 .linear-link:hover { text-decoration: underline; }
+
+/* "Agent versions" dropdown on a slotcard: every parkee-agent build found in
+   the env's MinIO, newest first. Same look as the Linear dropdown, but the
+   list scrolls since an env can accumulate many builds over time. */
+.agent-versions-dropdown { margin-top: 8px; }
+.agent-versions-dropdown summary { width: 100%; text-align: left; cursor: pointer; list-style: none; }
+.agent-versions-dropdown summary::-webkit-details-marker { display: none; }
+.agent-versions-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.agent-versions-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; background: #0c0e13; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.agent-commit { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.agent-meta { color: var(--muted); white-space: nowrap; flex: none; }
+.agent-versions-error { margin-top: 8px; font-size: 12px; color: var(--degraded); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
 
 /* top bar + user area */

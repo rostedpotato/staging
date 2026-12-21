@@ -13,7 +13,6 @@ import (
 type Discovery struct {
 	AppRoot        string   `json:"appRoot"`
 	SlotDirPrefix  string   `json:"slotDirPrefix"`
-	RepoSubdir     string   `json:"repoSubdir"`
 	NginxSitesDir  string   `json:"nginxSitesDir"`
 	DockerBin      string   `json:"dockerBin"`
 	Services       []string `json:"services"`
@@ -51,10 +50,17 @@ type Auth struct {
 
 // DeployService maps a logical service to its Jenkins job and allowed refs.
 type DeployService struct {
-	Key      string `json:"key"`      // ws | fs | wbo
+	Key      string `json:"key"`      // ws | fs | wbo | agent
 	Label    string `json:"label"`    // display name
 	Job      string `json:"job"`      // Jenkins job name, e.g. deploy-ws
-	TagParam bool   `json:"tagParam"` // whether TAG is allowed (WBO = false)
+	TagParam bool   `json:"tagParam"` // whether TAG is allowed (WBO/Agent = false)
+	// NoAutomationSuffix stops deploy.Service.Start from appending
+	// "-automation" to Job for automation-category envs. ws/fs/wbo each have
+	// a separate "<job>-automation" Jenkins job for automation envs, but
+	// "deploy-agent" is a single job that already accepts any env (staging,
+	// automation, or production-like like 0eu) via its ENV choice parameter,
+	// so it must always be called as-is.
+	NoAutomationSuffix bool `json:"noAutomationSuffix"`
 }
 
 type Deploy struct {
@@ -202,6 +208,17 @@ type API struct {
 	Keys []APIKey `json:"keys"`
 }
 
+// Backup configures the automatic SQLite backup (see store.Backup). Exactly
+// one backup file is kept: each run replaces <dir>/platform-backup.db.
+type Backup struct {
+	// Dir is where the backup is written, as seen from inside the container
+	// (mount a host directory there). Empty = backups disabled.
+	Dir string `json:"dir"`
+	// IntervalHours between backups (default 24). One is also taken shortly
+	// after startup.
+	IntervalHours int `json:"intervalHours"`
+}
+
 type Config struct {
 	Listen      string     `json:"listen"`
 	DBPath      string     `json:"dbPath"`
@@ -211,6 +228,7 @@ type Config struct {
 	Auth        Auth       `json:"auth"`
 	Deploy      Deploy     `json:"deploy"`
 	API         API        `json:"api"`
+	Backup      Backup     `json:"backup"`
 	HiddenSlots []string   `json:"hiddenSlots"`
 }
 
@@ -224,9 +242,6 @@ func (c *Config) withDefaults() {
 	}
 	if c.Discovery.SlotDirPrefix == "" {
 		c.Discovery.SlotDirPrefix = "agent-"
-	}
-	if c.Discovery.RepoSubdir == "" {
-		c.Discovery.RepoSubdir = "parkee-agent-backoffice"
 	}
 	if c.Discovery.NginxSitesDir == "" {
 		c.Discovery.NginxSitesDir = "/etc/nginx/sites-enabled"
@@ -285,11 +300,15 @@ func (c *Config) withDefaults() {
 	if c.Deploy.PollSeconds <= 0 {
 		c.Deploy.PollSeconds = 5
 	}
+	if c.Backup.IntervalHours <= 0 {
+		c.Backup.IntervalHours = 24
+	}
 	if len(c.Deploy.Services) == 0 {
 		c.Deploy.Services = []DeployService{
 			{Key: "ws", Label: "Watersheep", Job: "deploy-ws", TagParam: true},
 			{Key: "fs", Label: "Fisherman", Job: "deploy-fs", TagParam: true},
 			{Key: "wbo", Label: "Web Backoffice", Job: "deploy-wbo", TagParam: false},
+			{Key: "agent", Label: "Agent", Job: "deploy-agent", TagParam: false, NoAutomationSuffix: true},
 		}
 	}
 }

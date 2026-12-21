@@ -52,8 +52,29 @@ type Environment struct {
 	// via /admin/production's "Log Path (SSH)" field. See
 	// discovery.FetchSSHLogTail.
 	LogSSHPaths map[string]string
+	// MinIOConfig holds credentials for this env's own MinIO instance (every
+	// env has a separate one), used only to list "parkee-agent" versions
+	// uploaded by deploy.sh (see discovery.ListAgentVersions). Nil if not
+	// configured, in which case no Agent versions dropdown is shown on the
+	// dashboard card for this env. Admin-managed via /admin/production's
+	// "MinIO (Agent versions)" field.
+	MinIOConfig *MinIOConfig
 	FirstSeen   string
 	LastSeen    string
+}
+
+// LastSeenTime parses LastSeen (stored as RFC3339 UTC) for display in local
+// time; zero if unparseable.
+func (e Environment) LastSeenTime() time.Time { return parseTime(e.LastSeen) }
+
+// MinIOConfig is the connection info for one env's MinIO instance. The
+// bucket/prefix are not configurable: deploy.sh always uses the fixed
+// "agent-parkee-app/agent/" path (see internal/discovery/agent_versions.go).
+type MinIOConfig struct {
+	Endpoint  string `json:"endpoint"`  // host:port, no scheme, e.g. "10.20.0.201:6014"
+	AccessKey string `json:"accessKey"` // SECRET-ish (shared per-env, not a real user credential)
+	SecretKey string `json:"secretKey"` // SECRET
+	UseSSL    bool   `json:"useSSL"`
 }
 
 // EnvChange is one row of a discovery diff.
@@ -68,7 +89,7 @@ type EnvChange struct {
 // ListEnvironments returns envs ordered by server then name. If server is
 // non-empty, only that server's envs are returned.
 func (s *Store) ListEnvironments(server string) ([]Environment, error) {
-	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, log_urls, log_ssh_paths, first_seen, last_seen FROM environments`
+	q := `SELECT name, server, ports, status, desired_state, desired_changed_at, probe_urls, log_urls, log_ssh_paths, minio_config, first_seen, last_seen FROM environments`
 	var args []any
 	if server != "" {
 		q += ` WHERE server = ?`
@@ -83,8 +104,8 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 	var out []Environment
 	for rows.Next() {
 		var e Environment
-		var ports, changed, probeURLs, logURLs, logSSHPaths string
-		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &logURLs, &logSSHPaths, &e.FirstSeen, &e.LastSeen); err != nil {
+		var ports, changed, probeURLs, logURLs, logSSHPaths, minioConfig string
+		if err := rows.Scan(&e.Name, &e.Server, &ports, &e.Status, &e.DesiredState, &changed, &probeURLs, &logURLs, &logSSHPaths, &minioConfig, &e.FirstSeen, &e.LastSeen); err != nil {
 			return nil, err
 		}
 		e.DesiredChangedAt = parseTime(changed)
@@ -96,6 +117,12 @@ func (s *Store) ListEnvironments(server string) ([]Environment, error) {
 		_ = json.Unmarshal([]byte(logURLs), &e.LogURLs)
 		e.LogSSHPaths = map[string]string{}
 		_ = json.Unmarshal([]byte(logSSHPaths), &e.LogSSHPaths)
+		if minioConfig != "" {
+			var mc MinIOConfig
+			if json.Unmarshal([]byte(minioConfig), &mc) == nil {
+				e.MinIOConfig = &mc
+			}
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -394,6 +421,31 @@ func (s *Store) UpdateLogSSHPaths(name string, logSSHPaths map[string]string) er
 	now := nowUTC()
 	res, err := s.db.Exec(`UPDATE environments SET log_ssh_paths = ?, updated_at = ? WHERE name = ?`,
 		string(raw), now, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("unknown env " + name)
+	}
+	return nil
+}
+
+// UpdateMinIOConfig replaces the stored MinIO credentials for an env (see
+// Environment.MinIOConfig). Pass nil to clear it (removes the Agent versions
+// dropdown from the dashboard card for this env). Harmless to call on any
+// env/category.
+func (s *Store) UpdateMinIOConfig(name string, cfg *MinIOConfig) error {
+	raw := ""
+	if cfg != nil {
+		b, err := json.Marshal(cfg)
+		if err != nil {
+			return err
+		}
+		raw = string(b)
+	}
+	now := nowUTC()
+	res, err := s.db.Exec(`UPDATE environments SET minio_config = ?, updated_at = ? WHERE name = ?`,
+		raw, now, name)
 	if err != nil {
 		return err
 	}

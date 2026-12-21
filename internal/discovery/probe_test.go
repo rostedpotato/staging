@@ -49,7 +49,7 @@ func closedPort(t *testing.T) int {
 func TestStatusStagingProbesStoredPorts(t *testing.T) {
 	up := upServer(t, "v3.10.0-abc")
 	d := New(config.Discovery{
-		AppRoot: t.TempDir(), SlotDirPrefix: "agent-", RepoSubdir: "parkee-agent-backoffice",
+		AppRoot: t.TempDir(), SlotDirPrefix: "agent-",
 		NginxSitesDir: t.TempDir(), Services: []string{"watersheep", "fisherman"},
 		ProbeHost: "127.0.0.1",
 	})
@@ -82,7 +82,7 @@ func TestStatusStagingProbesStoredPorts(t *testing.T) {
 func TestStatusStaging_ManualProbeURLOverride(t *testing.T) {
 	up := upServer(t, "v9.9.9-manual")
 	d := New(config.Discovery{
-		AppRoot: t.TempDir(), SlotDirPrefix: "agent-", RepoSubdir: "parkee-agent-backoffice",
+		AppRoot: t.TempDir(), SlotDirPrefix: "agent-",
 		NginxSitesDir: t.TempDir(), Services: []string{"watersheep", "fisherman"},
 		// ProbeHost deliberately wrong/unreachable: the override must bypass it.
 		ProbeHost: "127.0.0.1",
@@ -117,7 +117,7 @@ func TestStatusStaging_ManualProbeURLOverride(t *testing.T) {
 func TestStatusStaging_ManualWBOOverride(t *testing.T) {
 	up := upServer(t, "v3.16.0-ws")
 	d := New(config.Discovery{
-		AppRoot: t.TempDir(), SlotDirPrefix: "agent-", RepoSubdir: "parkee-agent-backoffice",
+		AppRoot: t.TempDir(), SlotDirPrefix: "agent-",
 		NginxSitesDir: t.TempDir(), Services: []string{"watersheep"},
 		ProbeHost: "127.0.0.1",
 	})
@@ -355,6 +355,36 @@ func TestWBOURLsFor(t *testing.T) {
 	}
 }
 
+func TestParseRunningCommit(t *testing.T) {
+	cases := []struct{ version, want string }{
+		{"v3.17.0-252c29e434", "252c29e434"},
+		{"v1.18.0-44924546", "44924546"},
+		{"v9.9.9-manual", ""},    // "manual" isn't hex, so not a real commit
+		{"v1.2.0-rc1", ""},       // too short / not hex-shaped enough to trust
+		{"", ""},                 // nothing to parse
+		{"justahash1234567", ""}, // no leading "-" at all
+		{"v2.0.0", ""},           // no suffix
+		{"v2.0.0-abc123def", "abc123def"},
+	}
+	for _, c := range cases {
+		if got := parseRunningCommit(c.version); got != c.want {
+			t.Fatalf("parseRunningCommit(%q) = %q, want %q", c.version, got, c.want)
+		}
+	}
+}
+
+func TestService_DisplayVersion(t *testing.T) {
+	svc := Service{RunningVersion: "v3.17.0-252c29e434", RunningCommit: "252c29e434"}
+	if got := svc.DisplayVersion(); got != "v3.17.0" {
+		t.Fatalf("DisplayVersion() = %q, want %q", got, "v3.17.0")
+	}
+	// No parsed commit: falls back to the raw string unchanged.
+	svc2 := Service{RunningVersion: "v9.9.9-manual"}
+	if got := svc2.DisplayVersion(); got != "v9.9.9-manual" {
+		t.Fatalf("DisplayVersion() with no RunningCommit = %q, want unchanged %q", got, "v9.9.9-manual")
+	}
+}
+
 func TestProbeDetailsVersionAndFailures(t *testing.T) {
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"version":"v1.18.0-44924546","location_name":"unknown","location_code":"unknown"}`))
@@ -467,5 +497,34 @@ func TestProbeServices_RetriesOnceOnTimeout(t *testing.T) {
 	ws := slots[0].Services[0]
 	if ws.RunningVersion != "v3.0.12-ok" {
 		t.Fatalf("expected version v3.0.12-ok, got %+v", ws)
+	}
+}
+
+func TestStatusProduction_WBOProbeURLPopulatesDomainPill(t *testing.T) {
+	d := New(config.Discovery{Services: []string{"watersheep"}})
+	slots := d.StatusProduction(context.Background(), []store.Environment{{
+		Name: "0eu", Server: store.ServerProduction, Status: store.EnvActive,
+		ProbeURLs: map[string]string{"wbo": "https://pos-0eu.example.com/details.json"},
+	}})
+
+	if len(slots) != 1 {
+		t.Fatalf("expected 1 slot, got %d", len(slots))
+	}
+	if len(slots[0].Domains) != 1 || slots[0].Domains[0] != "pos-0eu.example.com" {
+		t.Fatalf("expected domain pill pos-0eu.example.com, got %v", slots[0].Domains)
+	}
+}
+
+func TestStatusProduction_NoWBOProbeURLNoDomainPill(t *testing.T) {
+	d := New(config.Discovery{Services: []string{"watersheep"}})
+	slots := d.StatusProduction(context.Background(), []store.Environment{{
+		Name: "0eu", Server: store.ServerProduction, Status: store.EnvActive,
+	}})
+
+	if len(slots) != 1 {
+		t.Fatalf("expected 1 slot, got %d", len(slots))
+	}
+	if len(slots[0].Domains) != 0 {
+		t.Fatalf("expected no domain pill when wbo probe url unset, got %v", slots[0].Domains)
 	}
 }

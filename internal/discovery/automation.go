@@ -33,7 +33,7 @@ func (d *Discoverer) StatusAutomation(ctx context.Context, auto config.Automatio
 		slots = append(slots, slot)
 	}
 	sort.Slice(slots, func(i, j int) bool { return slots[i].Name < slots[j].Name })
-	probeServices(ctx, auto.Host, slots)
+	probeSlots(ctx, auto.Host, slots, minioConfigByName(envs))
 	for i := range slots {
 		slots[i].markStopped()
 	}
