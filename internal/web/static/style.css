@@ -215,7 +215,18 @@ table.matrix td.booked.mine { outline: 2px solid var(--degraded); outline-offset
 
 /* admin tables + search */
 td.actions, div.actions { display: flex; gap: 6px; flex-wrap: wrap; }
-td.actions form { margin: 0; }
+td.actions form, div.actions form { margin: 0; }
+
+/* manage environments table */
+.table-scroll { width: 100%; overflow-x: auto; }
+table.envs-table td.hint { margin-top: 0; max-width: 260px; overflow-wrap: anywhere; word-break: break-word; }
+table.envs-table td div.actions { flex-wrap: nowrap; }
+table.envs-table tr.edit-row > td { background: #0c0e13; padding: 14px 16px; }
+table.envs-table .edit-title { margin: 0 0 12px; font-size: 14px; font-weight: 500; display: flex; gap: 8px; align-items: center; }
+table.envs-table tr.edit-row .bookform label { min-width: 220px; }
+table.envs-table tr.edit-row .bookform input[type=url],
+table.envs-table tr.edit-row .bookform input[type=text] { min-width: 260px; }
+.edit-buttons { display: flex; gap: 8px; width: 100%; }
 .searchbar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
 .searchbar input { flex: 1; max-width: 460px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); }
 .rollback { margin-top: 12px; }

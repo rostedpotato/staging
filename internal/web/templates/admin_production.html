@@ -143,7 +143,8 @@
 
   <section class="panel">
     <h2>Existing environments</h2>
-    <table class="audit">
+    <div class="table-scroll">
+    <table class="audit envs-table">
       <thead><tr><th>Env</th><th>Category</th><th>State</th>{{range .Services}}<th>{{.}}</th>{{end}}<th>wbo</th><th>Log URLs</th><th>Log Paths (SSH)</th><th>MinIO</th><th>Action</th></tr></thead>
       <tbody>
         {{range .Envs}}
@@ -168,9 +169,21 @@
             {{if index .LogSSHPaths "wbo"}}<div>wbo: {{index .LogSSHPaths "wbo"}}</div>{{end}}
           </td>
           <td class="hint">{{if .MinIOConfigured}}{{.MinIOEndpoint}}{{else}}—{{end}}</td>
-          <td class="actions">
-            <details>
-              <summary class="btn small">Edit</summary>
+          <td>
+            <div class="actions">
+            <button type="button" class="btn small" data-edit-toggle="edit-{{.Name}}" aria-expanded="false">Edit</button>
+            <form method="post" action="/admin/production/delete"
+                  onsubmit="return confirm('Delete {{.Name}}? This only works if it has no booking/deployment history.')">
+              <input type="hidden" name="name" value="{{.Name}}">
+              <input type="hidden" name="server" value="{{.Server}}">
+              <button type="submit" class="btn small danger">Delete</button>
+            </form>
+            </div>
+          </td>
+        </tr>
+        <tr class="edit-row" id="edit-{{.Name}}" hidden>
+          <td colspan="99">
+              <h3 class="edit-title">Edit <b>{{.Name}}</b> <span class="tag">{{.Server}}</span></h3>
               <form method="post" action="/admin/production/update" class="bookform">
                 <input type="hidden" name="name" value="{{.Name}}">
                 {{if eq .Server "production"}}
@@ -234,15 +247,11 @@
                   <label class="svc-check-mode"><input type="checkbox" name="minio_clear" value="1"> Clear MinIO config</label>
                   {{end}}
                 </fieldset>
-                <button type="submit" class="btn small">Save</button>
+                <div class="edit-buttons">
+                  <button type="submit" class="btn small">Save</button>
+                  <button type="button" class="btn small" data-edit-toggle="edit-{{.Name}}">Cancel</button>
+                </div>
               </form>
-            </details>
-            <form method="post" action="/admin/production/delete"
-                  onsubmit="return confirm('Delete {{.Name}}? This only works if it has no booking/deployment history.')">
-              <input type="hidden" name="name" value="{{.Name}}">
-              <input type="hidden" name="server" value="{{.Server}}">
-              <button type="submit" class="btn small danger">Delete</button>
-            </form>
           </td>
         </tr>
         {{else}}
@@ -250,6 +259,7 @@
         {{end}}
       </tbody>
     </table>
+    </div>
   </section>
 </main>
 <script>
@@ -287,6 +297,21 @@
     apply();
   }
   document.querySelectorAll('fieldset.svc-check').forEach(syncModeFields);
+
+  // Edit opens a full-width row under the env instead of squeezing the form
+  // into the narrow Action column.
+  document.querySelectorAll('[data-edit-toggle]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var row = document.getElementById(btn.getAttribute('data-edit-toggle'));
+      if (!row) return;
+      row.hidden = !row.hidden;
+      document.querySelectorAll('[data-edit-toggle="' + row.id + '"][aria-expanded]').forEach(function (b) {
+        b.setAttribute('aria-expanded', String(!row.hidden));
+        b.textContent = row.hidden ? 'Edit' : 'Close';
+      });
+      if (!row.hidden) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  });
 })();
 </script>
 </body>
