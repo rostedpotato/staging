@@ -298,12 +298,38 @@
       // Copies the FULL lines (not the display-truncated version), so
       // truncation above only affects what's painted, never what's copied.
       var text = allLines.join('\n');
-      if (!navigator.clipboard) return;
-      navigator.clipboard.writeText(text).then(function () {
-        copyBtn.textContent = 'Copied';
+      function report(ok) {
+        copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
         setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1200);
-      });
+      }
+      // navigator.clipboard only exists on HTTPS/localhost. The platform is
+      // normally opened over plain http://<ip>:8088, so fall back to
+      // execCommand there (and if the browser denies clipboard access).
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(
+          function () { report(true); },
+          function () { report(legacyCopy(text)); }
+        );
+      } else {
+        report(legacyCopy(text));
+      }
     });
+  }
+
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    copyBtn.focus();
+    return ok;
   }
 
   window.addEventListener('beforeunload', function () { if (es) es.close(); });
