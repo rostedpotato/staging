@@ -99,6 +99,7 @@ type AuditFilter struct {
 	From       time.Time // zero = no lower bound
 	To         time.Time // zero = no upper bound
 	Limit      int       // <=0 = unbounded (used by CSV export)
+	Offset     int       // rows to skip; only applied together with Limit
 }
 
 // SearchAuditFiltered is the single query behind both the /audit page and its
@@ -139,8 +140,8 @@ func (s *Store) SearchAuditFiltered(f AuditFilter) ([]AuditEntry, error) {
 	}
 	q += ` ORDER BY id DESC`
 	if f.Limit > 0 {
-		q += ` LIMIT ?`
-		args = append(args, f.Limit)
+		q += ` LIMIT ? OFFSET ?`
+		args = append(args, f.Limit, max(f.Offset, 0))
 	}
 
 	rows, err := s.db.Query(q, args...)

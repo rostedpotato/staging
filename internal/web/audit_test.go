@@ -232,3 +232,32 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+func TestAudit_PagingAndReadableDetails(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+	_ = st.Audit(0, "qa", "RESERVE", "reservation", "1", map[string]any{
+		"slot": "oldest-env", "linearUrls": []string{"https://linear.app/t/issue/QA-1"}})
+
+	page := body(t, admin, ts.URL+"/audit?cat=booking")
+	for _, want := range []string{"Booked env", "oldest-env", `href="https://linear.app/t/issue/QA-1"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("audit page missing %q", want)
+		}
+	}
+	if strings.Contains(page, "Older →") {
+		t.Error("a single page must not offer an older one")
+	}
+
+	for i := 0; i < auditPageSize; i++ {
+		_ = st.Audit(0, "qa", "RELEASE", "reservation", "2", map[string]any{"slot": "newer-env"})
+	}
+	first := body(t, admin, ts.URL+"/audit?cat=booking")
+	if strings.Contains(first, "oldest-env") || !strings.Contains(first, "cat=booking&amp;page=2") {
+		t.Error("page 1 must hold the newest rows and link to page 2 keeping the filters")
+	}
+	second := body(t, admin, ts.URL+"/audit?cat=booking&page=2")
+	if !strings.Contains(second, "oldest-env") || !strings.Contains(second, "← Newer") {
+		t.Error("page 2 must hold the oldest row and link back")
+	}
+}

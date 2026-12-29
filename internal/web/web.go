@@ -121,7 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	sub, _ := fs.Sub(staticFS, "static")
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(sub))))
+	mux.Handle("/static/", http.StripPrefix("/static/", revalidated(sub)))
 
 	// Public endpoints.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +180,7 @@ func (s *Server) Handler() http.Handler {
 	// LoadUser wraps everything so handlers can read the current user.
 	// recoverPanic is the outermost layer so a panic in any single request
 	// never takes the whole server (and thus every other user) down.
-	return recoverPanic(s.auth.LoadUser(mux))
+	return recoverPanic(compress(s.auth.LoadUser(mux)))
 }
 
 // recoverPanic turns a panic in any handler into a 500 for that one request

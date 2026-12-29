@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS reservations (
 );
 CREATE INDEX IF NOT EXISTS idx_res_slot   ON reservations(slot);
 CREATE INDEX IF NOT EXISTS idx_res_status ON reservations(status);
+-- The dashboard reads both of these on every load; without them they scan the
+-- whole booking history. Window query (ListHistory): only recent rows match
+-- end_time > ?. Last end per slot (LastBookingEnds): answered from the index.
+CREATE INDEX IF NOT EXISTS idx_res_window ON reservations(end_time, start_time);
+CREATE INDEX IF NOT EXISTS idx_res_ends   ON reservations(slot, status, released_at, end_time);
 -- Fast lookup for overlap checks on active bookings of a slot.
 CREATE INDEX IF NOT EXISTS idx_res_active ON reservations(slot, status, start_time, end_time);
 

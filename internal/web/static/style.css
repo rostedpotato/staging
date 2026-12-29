@@ -312,3 +312,34 @@ table.envs-table tr.edit-row .bookform input[type=text] { min-width: 260px; }
 .vscroll-viewport { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
 .vscroll-row { height: 20px; line-height: 20px; padding: 0 10px; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace; color: #cdd3df; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .vscroll-row:hover { background: #121520; white-space: pre-wrap; overflow: visible; height: auto; }
+
+/* audit log page */
+.au-filters { display: flex; flex-direction: column; gap: 12px; }
+.au-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.au-label { color: var(--muted); font-size: 12px; min-width: 40px; }
+.au-search, .au-dates input { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); }
+.au-search { flex: 1; min-width: 220px; }
+.au-dates { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+.au-dates input { padding: 4px 8px; color-scheme: dark; }
+.au-chip { cursor: pointer; text-decoration: none; color: var(--text); }
+.au-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.au-chip span { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; background: #0c0e13; }
+.au-chip input:checked + span, .au-chip.on span { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+.au-chip input:focus-visible + span { outline: 2px solid #8ab4ff; }
+.au-small { color: var(--muted); font-size: 12px; }
+.au-bar, .au-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.au-pager { margin-top: 12px; }
+.au-table tbody tr:not(.au-day):hover { background: var(--card); }
+table.audit.au-table tr.au-day th { padding-top: 16px; color: var(--text); font-size: 13px; }
+.au-time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.au-code { color: var(--muted); font-size: 10px; margin-top: 2px; }
+.tag.au-good { background: #123324; color: #9be7c4; }
+.tag.au-warn { background: #3a3320; color: #ffd479; }
+.tag.au-bad { background: #3a1d1d; color: #ffb4b4; }
+.au-details { max-width: 620px; overflow-wrap: anywhere; }
+.au-kv { display: inline-block; margin-right: 14px; }
+.au-kv em { color: var(--muted); font-style: normal; font-size: 11px; }
+.au-raw { font-size: 11px; color: var(--muted); }
+.au-raw summary { cursor: pointer; }
+.au-line .btn, .au-bar .btn, .au-pager .btn { width: auto; margin: 0; }
+.au-bar .actions { display: flex; gap: 6px; flex-wrap: wrap; }
