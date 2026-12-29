@@ -40,7 +40,7 @@ var AuditCategories = []AuditCategory{
 	{Key: "env", Label: "Env power", Types: []string{"env"}},
 	{Key: "discovery", Label: "Discovery", Types: []string{"discovery"}},
 	{Key: "user", Label: "User management", Types: []string{"user"}},
-	{Key: "settings", Label: "Settings", Types: []string{"setting", "slot"}},
+	{Key: "settings", Label: "Settings", Types: []string{"setting", "slot", "audit"}},
 	{Key: "session", Label: "Login/Logout (noise)", Types: []string{"session"}},
 }
 

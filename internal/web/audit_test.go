@@ -261,3 +261,23 @@ func TestAudit_PagingAndReadableDetails(t *testing.T) {
 		t.Error("page 2 must hold the oldest row and link back")
 	}
 }
+
+func TestAudit_HideLoginLogoutKeepsEverythingElse(t *testing.T) {
+	ts, st := newTestServer(t)
+	admin := provisionAndLogin(t, ts, st, "boss", store.RoleAdmin)
+	_ = st.Audit(0, "boss", "EXPORT_AUDIT_CSV", "audit", "", nil)
+
+	var cats []string
+	for _, c := range store.AuditCategories {
+		if c.Key != "session" {
+			cats = append(cats, "cat="+c.Key)
+		}
+	}
+	page := body(t, admin, ts.URL+"/audit?"+strings.Join(cats, "&"))
+	if !strings.Contains(page, "EXPORT_AUDIT_CSV") {
+		t.Error("hiding login/logout must not hide CSV export entries")
+	}
+	if strings.Contains(page, ">LOGIN<") {
+		t.Error("login entries must be hidden")
+	}
+}
