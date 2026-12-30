@@ -54,7 +54,7 @@
 
   <section class="panel bookinghistory">
     <h2>Booking calendar (7 days back &ndash; 7 days forward)</h2>
-    <p class="hint">One row per env, one column per day. Hover a bar for the details. Greyed bars are over, yellow outlines are yours.
+    <p class="hint">One row per env, one column per day. Click a bar for the details. Greyed bars are over, yellow outlines are yours, <span class="wk-key">light blue columns</span> are Saturday and Sunday.
       Bookings are per whole day; a booking released early only fills the days it was really held.</p>
     <div class="matrix-wrap">
     <table class="matrix">
@@ -69,7 +69,18 @@
         <tr>
           <th class="env">{{.Env}}</th>
           {{range .Cells}}
-            {{if .Hue}}<td colspan="{{.Span}}" class="{{.Class}}" style="--hue: {{.Hue}}" title="{{.Tip}}"><span>{{.User}}</span></td>
+            {{if .Hue}}<td colspan="{{.Span}}" class="{{.Class}}" style="--hue: {{.Hue}}" title="{{.Tip}}"><button type="button" class="bar" data-key="{{.Key}}" data-status="{{.Status}}">{{.User}}</button>
+              <template>
+                <dl class="slot-facts">
+                  <dt>Booked by</dt><dd>{{.User}}{{if .Team}} · {{.Team}}{{end}}</dd>
+                  <dt>Days</dt><dd>{{.Dates}}</dd>
+                  <dt>Purpose</dt><dd>{{if .Purpose}}{{.Purpose}}{{else}}&mdash;{{end}}</dd>
+                  {{if .Booked}}<dt>Made on</dt><dd>{{.Booked}}</dd>{{end}}
+                  {{if .Released}}<dt>Released</dt><dd>{{.Released}}</dd>{{end}}
+                  <dt>Linear</dt><dd>{{$n := len .Links}}{{range $i, $u := .Links}}<a class="linear-link" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i $n}} ↗</a> {{else}}&mdash;{{end}}</dd>
+                </dl>
+                <nav class="slot-actions"><a class="domain" href="/bookings">Bookings</a></nav>
+              </template></td>
             {{else}}<td class="{{.Class}}"></td>{{end}}
           {{end}}
         </tr>

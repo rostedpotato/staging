@@ -192,14 +192,23 @@ table.matrix { border-collapse: separate; border-spacing: 2px; width: 100%; min-
 table.matrix th.env { width: 130px; text-align: left; font-weight: 600; padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 table.matrix th.day { color: var(--muted); font-weight: 500; text-align: center; line-height: 1.2; padding-bottom: 4px; }
 table.matrix th.day span { display: block; font-size: 10px; text-transform: uppercase; }
-table.matrix th.day.wk { color: #6b7385; }
+table.matrix th.day.wk { color: #cfe6ff; background: #27456b; border-radius: 5px 5px 0 0; }
 table.matrix th.day.today { color: var(--text); border-bottom: 2px solid #8ab4ff; }
 table.matrix td { height: 26px; padding: 0; border-radius: 5px; }
 table.matrix td.free { background: #0c0e13; }
-table.matrix td.free.wk { background: #0a0c10; }
+table.matrix td.free.wk { background: #27456b; }
 table.matrix td.free.today { outline: 1px solid #3a4152; }
-table.matrix td.booked { background: hsl(var(--hue), 45%, 32%); color: #f1f3f8; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 6px; cursor: default; }
-table.matrix td.booked span { display: block; overflow: hidden; text-overflow: ellipsis; }
+table.matrix td.booked { background: hsl(var(--hue), 45%, 32%); color: #f1f3f8; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease, filter .15s ease; }
+table.matrix .bar { all: unset; box-sizing: border-box; display: block; width: 100%; height: 26px; line-height: 26px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+table.matrix .bar:focus-visible { outline: 2px solid #8ab4ff; outline-offset: -2px; border-radius: 5px; }
+@media (hover: hover) {
+  table.matrix td.booked:hover { transform: translateY(-2px) scale(1.02); filter: brightness(1.3); box-shadow: 0 6px 14px rgba(0,0,0,.5); position: relative; }
+}
+@media (prefers-reduced-motion: reduce) {
+  table.matrix td.booked { transition: none; }
+  table.matrix td.booked:hover { transform: none; }
+}
+.wk-key { color: #cfe6ff; background: #27456b; border-radius: 4px; padding: 0 6px; }
 table.matrix td.booked.past { background: #1d212b; color: var(--muted); }
 table.matrix td.booked.mine { outline: 2px solid var(--degraded); outline-offset: -2px; }
 
@@ -377,3 +386,4 @@ body:has(.slot-dialog[open]) { overflow: hidden; }
   .card[data-slot]:hover { transform: none; }
   .slot-dialog[open] { animation: none; }
 }
+.slot-facts .linear-link { margin-right: 8px; }
