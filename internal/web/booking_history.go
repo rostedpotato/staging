@@ -237,6 +237,16 @@ type matrixCell struct {
 	User  string
 	Tip   string
 	Hue   int // colour of the person, 0 for free cells
+
+	// Shown when a booking bar is clicked.
+	Key      string // env@first-day, to reopen the dialog after a page refresh
+	Team     string
+	Purpose  string
+	Dates    string
+	Status   string
+	Released string
+	Booked   string
+	Links    []string // Linear issues of the bookings in this bar
 }
 
 type matrixRow struct {
@@ -320,7 +330,9 @@ func buildMatrix(envs []string, rs []store.Reservation, now time.Time, meID int6
 				(!live[j] || j < historyDaysBack) == past {
 				j++
 			}
-			row.Cells = append(row.Cells, segmentCell(owner[i:j], past, meID, now))
+			cell := segmentCell(owner[i:j], past, meID, now)
+			cell.Key = env + "@" + first.AddDate(0, 0, i).Format("2006-01-02")
+			row.Cells = append(row.Cells, cell)
 			i = j
 		}
 		m.Rows = append(m.Rows, row)
@@ -358,19 +370,36 @@ func segmentCell(members []*store.Reservation, past bool, meID int64, now time.T
 	if o.Purpose != "" {
 		who += " — " + o.Purpose
 	}
-	lines := []string{who, fmtRange(start, end)}
+	cell := matrixCell{Span: len(members), Class: cls, User: o.Name, Hue: userHue(o.Username),
+		Team: o.Team, Purpose: o.Purpose, Dates: fmtRange(start, end)}
+	lines := []string{who, cell.Dates}
 	switch {
 	case o.Status == store.ResReleased || o.Status == store.ResOverridden:
-		lines = append(lines, o.Status+" "+fmtStamp(o.ReleasedAt))
+		cell.Status, cell.Released = o.Status, fmtStamp(o.ReleasedAt)
+		lines = append(lines, o.Status+" "+cell.Released)
 	case o.Status == store.ResExpired || !o.End.After(now):
+		cell.Status = histExpired
 		lines = append(lines, "finished")
 	case o.Start.After(now):
+		cell.Status = histUpcoming
 		lines = append(lines, "upcoming")
 	default:
+		cell.Status = histActive
 		lines = append(lines, "active")
 	}
 	if same {
-		lines = append(lines, "booked "+fmtStamp(o.CreatedTime()))
+		cell.Booked = fmtStamp(o.CreatedTime())
+		lines = append(lines, "booked "+cell.Booked)
 	}
-	return matrixCell{Span: len(members), Class: cls, User: o.Name, Tip: strings.Join(lines, "\n"), Hue: userHue(o.Username)}
+	seen := map[string]bool{}
+	for _, r := range members {
+		for _, link := range r.LinearLinks() {
+			if !seen[link] {
+				seen[link] = true
+				cell.Links = append(cell.Links, link)
+			}
+		}
+	}
+	cell.Tip = strings.Join(lines, "\n")
+	return cell
 }

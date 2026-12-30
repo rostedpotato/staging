@@ -252,3 +252,22 @@ func TestDashboard_ShowsMatrixAndMergedTable(t *testing.T) {
 		t.Fatal("released booking should be listed under Released early")
 	}
 }
+
+func TestBuildMatrix_BarCarriesClickDetails(t *testing.T) {
+	r := dayRes(1, "06r", "qa", "smoke test", store.ResActive, 0, 1)
+	r.LinearURL = "https://linear.app/t/issue/QA-7"
+	m := buildMatrix([]string{"06r"}, []store.Reservation{r}, hNow, 0)
+	for _, c := range m.Rows[0].Cells {
+		if c.Hue == 0 {
+			continue
+		}
+		if c.Status != histActive || c.Purpose != "smoke test" || c.Dates == "" || !strings.HasPrefix(c.Key, "06r@") {
+			t.Errorf("bar is missing details: %+v", c)
+		}
+		if len(c.Links) != 1 || c.Links[0] != r.LinearURL {
+			t.Errorf("want the Linear link on the bar, got %v", c.Links)
+		}
+		return
+	}
+	t.Fatal("no booking bar")
+}

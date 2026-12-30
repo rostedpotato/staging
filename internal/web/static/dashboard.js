@@ -20,12 +20,29 @@
     });
     Array.prototype.forEach.call(body.querySelectorAll('details'), function (d) { d.open = true; });
 
+    show('slot', card.dataset.slot);
+  }
+
+  // A booking bar of the calendar: its details sit in the <template> next to it.
+  function openBooking(bar) {
+    title.textContent = bar.closest('tr').querySelector('th.env').textContent;
+    badge.className = 'tag hist-' + bar.dataset.status;
+    badge.textContent = bar.dataset.status;
+    body.textContent = '';
+    body.appendChild(bar.nextElementSibling.content.cloneNode(true));
+    show('booking', bar.dataset.key);
+  }
+
+  // What is open is kept in the URL, so the periodic page refresh reopens it.
+  function show(kind, id) {
     dialog.showModal();
-    // Kept in the URL so the periodic page refresh reopens the same slot.
-    history.replaceState(null, '', '#slot=' + encodeURIComponent(card.dataset.slot));
+    history.replaceState(null, '', '#' + kind + '=' + encodeURIComponent(id));
   }
 
   document.addEventListener('click', function (e) {
+    // The whole coloured cell is the target, not only the name on it.
+    var cell = e.target.closest('table.matrix td.booked');
+    if (cell) return openBooking(cell.querySelector('.bar'));
     var card = e.target.closest('.card[data-slot]');
     if (!card) return;
     // Links and dropdowns on the card keep doing their own job, and selecting
@@ -47,11 +64,12 @@
     history.replaceState(null, '', location.pathname + location.search);
   });
 
-  var wanted = location.hash.indexOf('#slot=') === 0 ? location.hash.slice(6) : '';
+  var wanted = /^#(slot|booking)=(.+)$/.exec(location.hash);
   if (wanted) {
-    Array.prototype.some.call(document.querySelectorAll('.card[data-slot]'), function (card) {
-      if (encodeURIComponent(card.dataset.slot) !== wanted) return false;
-      open(card);
+    var isSlot = wanted[1] === 'slot';
+    Array.prototype.some.call(document.querySelectorAll(isSlot ? '.card[data-slot]' : '.matrix .bar'), function (el) {
+      if (encodeURIComponent(isSlot ? el.dataset.slot : el.dataset.key) !== wanted[2]) return false;
+      (isSlot ? open : openBooking)(el);
       return true;
     });
   }
