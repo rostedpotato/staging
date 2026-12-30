@@ -312,3 +312,68 @@ table.envs-table tr.edit-row .bookform input[type=text] { min-width: 260px; }
 .vscroll-viewport { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
 .vscroll-row { height: 20px; line-height: 20px; padding: 0 10px; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace; color: #cdd3df; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .vscroll-row:hover { background: #121520; white-space: pre-wrap; overflow: visible; height: auto; }
+
+/* audit log page */
+.au-filters { display: flex; flex-direction: column; gap: 12px; }
+.au-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.au-label { color: var(--muted); font-size: 12px; min-width: 40px; }
+.au-search, .au-dates input { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: #0c0e13; color: var(--text); }
+.au-search { flex: 1; min-width: 220px; }
+.au-dates { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+.au-dates input { padding: 4px 8px; color-scheme: dark; }
+.au-chip { cursor: pointer; text-decoration: none; color: var(--text); }
+.au-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.au-chip span { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; background: #0c0e13; }
+.au-chip input:checked + span, .au-chip.on span { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+.au-chip input:focus-visible + span { outline: 2px solid #8ab4ff; }
+.au-small { color: var(--muted); font-size: 12px; }
+.au-bar, .au-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.au-pager { margin-top: 12px; }
+.au-table tbody tr:not(.au-day):hover { background: var(--card); }
+table.audit.au-table tr.au-day th { padding-top: 16px; color: var(--text); font-size: 13px; }
+.au-time { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.au-code { color: var(--muted); font-size: 10px; margin-top: 2px; }
+.tag.au-good { background: #123324; color: #9be7c4; }
+.tag.au-warn { background: #3a3320; color: #ffd479; }
+.tag.au-bad { background: #3a1d1d; color: #ffb4b4; }
+.au-details { max-width: 620px; overflow-wrap: anywhere; }
+.au-kv { display: inline-block; margin-right: 14px; }
+.au-kv em { color: var(--muted); font-style: normal; font-size: 11px; }
+.au-raw { font-size: 11px; color: var(--muted); }
+.au-raw summary { cursor: pointer; }
+.au-line .btn, .au-bar .btn, .au-pager .btn { width: auto; margin: 0; }
+.au-bar .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* clickable slot cards: only transform and shadow animate, so hovering never
+   re-lays out the page */
+.card[data-slot] { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+@media (hover: hover) {
+  .card[data-slot]:hover { transform: translateY(-4px); box-shadow: 0 10px 24px rgba(0,0,0,.45); border-top-color: #3a4152; border-right-color: #3a4152; border-bottom-color: #3a4152; }
+  .card[data-slot]:hover .slot-open { color: #8ab4ff; }
+}
+.card[data-slot]:focus-within { border-top-color: #3a4152; border-right-color: #3a4152; border-bottom-color: #3a4152; }
+.slot-open { all: unset; cursor: pointer; }
+.slot-open:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+
+/* slot detail dialog */
+.slot-dialog { width: min(640px, calc(100vw - 24px)); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); overscroll-behavior: contain; }
+.slot-dialog::backdrop { background: rgba(0,0,0,.6); }
+.slot-dialog[open] { animation: slot-in .16s ease-out; }
+@keyframes slot-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.slot-dialog-box { padding: 18px 20px; }
+.slot-dialog .card-head { justify-content: flex-start; gap: 10px; }
+.slot-dialog .card-head h2 { font-size: 18px; }
+.slot-close { margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.slot-close:hover { color: var(--text); }
+.slot-dialog summary { pointer-events: none; }
+.slot-dialog .agent-commit { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.slot-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0 0; font-size: 13px; }
+.slot-facts dt { color: var(--muted); }
+.slot-facts dd { margin: 0; overflow-wrap: anywhere; }
+.slot-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+body:has(.slot-dialog[open]) { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .card[data-slot] { transition: none; }
+  .card[data-slot]:hover { transform: none; }
+  .slot-dialog[open] { animation: none; }
+}

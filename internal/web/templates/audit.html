@@ -16,60 +16,85 @@
 </header>
 <main>
   <section class="panel">
-    <form method="get" action="/audit" class="bookform">
-      <label class="wide">Search
-        <input type="text" name="q" value="{{.Query}}" placeholder="Search actor, action, resource, metadata…">
-      </label>
-      <label>From
-        <input type="date" name="from" value="{{.From}}">
-      </label>
-      <label>To
-        <input type="date" name="to" value="{{.To}}">
-      </label>
-      <fieldset class="svc-check">
-        <legend>Categories (none checked = all, including login/logout noise)</legend>
+    <form method="get" action="/audit" id="auditForm" class="au-filters">
+      <div class="au-line">
+        <input type="search" name="q" class="au-search" value="{{.Query}}" aria-label="Search"
+               placeholder="Search user, env, issue number (QA-1234), purpose…">
+        <button class="btn" type="submit">Search</button>
+        {{if or .Query .From .To .HasCategories}}<a class="navlink" href="/audit">Reset all</a>{{end}}
+      </div>
+
+      <div class="au-line">
+        <span class="au-label">Show</span>
         {{range .Categories}}
-        <label class="svc-check-mode">
-          <input type="checkbox" name="cat" value="{{.Key}}" {{if .Checked}}checked{{end}}> {{.Label}}
-        </label>
+        <label class="au-chip"><input type="checkbox" name="cat" value="{{.Key}}" {{if .Checked}}checked{{end}}><span>{{.Label}}</span></label>
         {{end}}
-      </fieldset>
-      <button class="btn small" type="submit">Apply filters</button>
-      {{if or .Query .From .To .Categories}}<a class="navlink" href="/audit">clear</a>{{end}}
+        <a class="navlink au-small" href="{{.NoSessionURL}}">Hide login/logout</a>
+      </div>
+
+      <div class="au-line">
+        <span class="au-label">When</span>
+        {{range .DateChips}}<a class="au-chip{{if .Active}} on{{end}}" href="{{.URL}}"><span>{{.Label}}</span></a>{{end}}
+        <span class="au-dates">
+          <input type="date" name="from" value="{{.From}}" aria-label="From date">
+          <span>–</span>
+          <input type="date" name="to" value="{{.To}}" aria-label="To date">
+        </span>
+      </div>
     </form>
-    <p class="hint">Tip: check only "Bookings" to review the booking schedule without login/logout noise.
-      Leave From/To empty to match every entry ever recorded (no date restriction).</p>
   </section>
 
-  <section class="panel">
-    <h2>Export CSV</h2>
-    <p class="hint">Exports use the filters above (search/category/date range), with <b>no row limit</b> —
-      unlike the table below, which only shows the latest {{if .Truncated}}300 (truncated){{else}}entries{{end}}.</p>
-    <div class="actions">
-      <a class="btn small" href="/audit/export{{if .ExportQuery}}?{{.ExportQuery}}{{end}}">Export filtered as CSV</a>
-      <a class="btn small" href="/audit/export">Export ALL data (no filters)</a>
-    </div>
-  </section>
+  <div class="au-bar">
+    <span class="au-small">{{if .Rows}}Showing {{.First}}–{{.Last}}, newest first · times in ({{tzName}}){{end}}</span>
+    <span class="actions">
+      <a class="btn small" href="/audit/export{{if .ExportQuery}}?{{.ExportQuery}}{{end}}" title="Everything matching the filters, no row limit">Export filtered CSV</a>
+      <a class="btn small" href="/audit/export" title="The whole audit log, ignoring filters">Export all</a>
+    </span>
+  </div>
 
-  {{if .Truncated}}<div class="banner warn">Showing the latest {{len .Entries}} matching entries. Narrow the filters or use Export CSV to get everything.</div>{{end}}
-  <table class="audit">
+  <div class="table-scroll">
+  <table class="audit au-table">
     <thead>
-      <tr><th>Time ({{tzName}})</th><th>Actor</th><th>Action</th><th>Resource</th><th>Metadata</th></tr>
+      <tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Details</th></tr>
     </thead>
     <tbody>
-      {{range .Entries}}
+      {{range .Rows}}
+        {{if .Day}}<tr class="au-day"><th colspan="5">{{.Day}}</th></tr>{{end}}
         <tr>
-          <td title="{{.CreatedAt}} (UTC)">{{fmtTimeSec .CreatedTime}}</td>
-          <td>{{.ActorUsername}}</td>
-          <td><span class="tag">{{.Action}}</span></td>
-          <td>{{.ResourceType}}{{if .ResourceID}} #{{.ResourceID}}{{end}}</td>
-          <td><code>{{.Metadata}}</code></td>
+          <td class="au-time" title="{{.CreatedAt}} (UTC)">{{.Clock}}</td>
+          <td><a class="navlink" href="{{.ActorURL}}" title="Show only entries matching this user">{{.ActorUsername}}</a></td>
+          <td>
+            <span class="tag au-{{.Tone}}">{{.Title}}</span>
+            <div class="au-code">{{.Action}}</div>
+          </td>
+          <td>{{if .TargetURL}}<a class="navlink" href="{{.TargetURL}}">{{.Target}}</a>{{else}}<b>{{.Target}}</b>{{end}}</td>
+          <td class="au-details">
+            {{range .Details}}<span class="au-kv"><em>{{.Label}}</em> {{.Value}}</span>{{end}}
+            {{if .Links}}{{$links := .Links}}<span class="au-kv"><em>Linear</em>
+              {{range $i, $u := $links}}<a class="navlink" href="{{$u}}" target="_blank" rel="noopener">{{linearLabel $u $i (len $links)}} ↗</a> {{end}}</span>{{end}}
+            {{if .Metadata}}<details class="au-raw"><summary>raw</summary><code>{{.Metadata}}</code></details>{{end}}
+          </td>
         </tr>
       {{else}}
-        <tr><td colspan="5" class="empty">No audit entries match these filters.</td></tr>
+        <tr><td colspan="5" class="empty">No audit entries match these filters. <a class="navlink" href="/audit">Reset all</a></td></tr>
       {{end}}
     </tbody>
   </table>
+  </div>
+
+  {{if or .NewerURL .OlderURL}}
+  <nav class="au-pager">
+    {{if .NewerURL}}<a class="btn small" href="{{.NewerURL}}">← Newer</a>{{else}}<span></span>{{end}}
+    <span class="au-small">Page {{.Page}}</span>
+    {{if .OlderURL}}<a class="btn small" href="{{.OlderURL}}">Older →</a>{{else}}<span></span>{{end}}
+  </nav>
+  {{end}}
 </main>
+<script>
+// Ticking a category or picking a date applies it right away.
+document.querySelectorAll('#auditForm input[type=checkbox], #auditForm input[type=date]').forEach(function (el) {
+  el.addEventListener('change', function () { el.form.submit(); });
+});
+</script>
 </body>
 </html>

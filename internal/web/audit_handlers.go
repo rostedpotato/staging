@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,9 +18,9 @@ import (
 // audit page's From/To filter fields.
 const auditDateLayout = "2006-01-02"
 
-// auditPageLimit caps how many rows the HTML page renders (CSV export has no
-// such cap - see handleAuditExport).
-const auditPageLimit = 300
+// auditPageSize is how many rows one HTML page shows (CSV export has no such
+// cap - see handleAuditExport).
+const auditPageSize = 50
 
 // auditCategoryView is one checkbox in the category filter, with whether it
 // is currently selected (so the template can pre-check it after a submit).
@@ -31,7 +32,7 @@ type auditCategoryView struct {
 type auditPage struct {
 	Username   string
 	IsAdmin    bool
-	Entries    []store.AuditEntry
+	Rows       []auditRow
 	Query      string
 	From       string // yyyy-mm-dd, as typed
 	To         string // yyyy-mm-dd, as typed
@@ -42,8 +43,13 @@ type auditPage struct {
 	// so html/template emits it as "k=v&k2=v2" instead of escaping the whole
 	// thing into a single opaque value (which would 404 the export).
 	ExportQuery template.URL
-	Truncated   bool // true if Entries was capped by auditPageLimit
 	Error       string
+
+	HasCategories      bool
+	DateChips          []auditChip
+	NoSessionURL       string
+	Page, First, Last  int
+	NewerURL, OlderURL string
 }
 
 // buildExportQuery reconstructs a clean, html/template-safe query string from
@@ -111,20 +117,37 @@ func categoryViews(selected []string) []auditCategoryView {
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	f, fromStr, toStr, cats, err := parseAuditFilter(r)
 	errMsg := ""
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 || page > 1_000_000 {
+		page = 1
+	}
 	var entries []store.AuditEntry
 	if err != nil {
 		errMsg = err.Error()
 	} else {
-		f.Limit = auditPageLimit + 1 // +1 so we can tell if it was truncated
+		f.Limit = auditPageSize + 1 // +1 tells whether an older page exists
+		f.Offset = (page - 1) * auditPageSize
 		entries, err = s.st.SearchAuditFiltered(f)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
-	truncated := len(entries) > auditPageLimit
-	if truncated {
-		entries = entries[:auditPageLimit]
+	older := len(entries) > auditPageSize
+	if older {
+		entries = entries[:auditPageSize]
+	}
+	filters, _ := url.ParseQuery(string(buildExportQuery(f.Query, fromStr, toStr, cats)))
+	pageURL := func(n int) string {
+		q, _ := url.ParseQuery(filters.Encode())
+		q.Set("page", strconv.Itoa(n))
+		return "/audit?" + q.Encode()
+	}
+	var noSession []string
+	for _, c := range store.AuditCategories {
+		if c.Key != "session" {
+			noSession = append(noSession, c.Key)
+		}
 	}
 
 	u := auth.UserFrom(r.Context())
@@ -133,10 +156,22 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		From:        fromStr,
 		To:          toStr,
 		Categories:  categoryViews(cats),
-		Entries:     entries,
+		Rows:        buildAuditRows(entries, filters),
 		ExportQuery: buildExportQuery(f.Query, fromStr, toStr, cats),
-		Truncated:   truncated,
 		Error:       errMsg,
+
+		HasCategories: len(cats) > 0,
+		DateChips:     auditDateChips(f.Query, fromStr, toStr, cats, time.Now()),
+		NoSessionURL:  "/audit?" + string(buildExportQuery(f.Query, fromStr, toStr, noSession)),
+		Page:          page,
+		First:         (page-1)*auditPageSize + 1,
+		Last:          (page-1)*auditPageSize + len(entries),
+	}
+	if page > 1 {
+		data.NewerURL = pageURL(page - 1)
+	}
+	if older {
+		data.OlderURL = pageURL(page + 1)
 	}
 	if u != nil {
 		data.Username = u.Username
