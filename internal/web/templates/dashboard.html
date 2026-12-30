@@ -130,17 +130,29 @@
   </section>
 </main>
 
+<dialog id="slotDialog" class="slot-dialog" aria-labelledby="slotDialogTitle">
+  <div class="slot-dialog-box">
+    <div class="card-head">
+      <h2 id="slotDialogTitle"></h2>
+      <span id="slotDialogBadge" class="badge"></span>
+      <button type="button" class="slot-close" data-close aria-label="Close">&times;</button>
+    </div>
+    <div id="slotDialogBody"></div>
+  </div>
+</dialog>
+
 <footer>
   <span>Staging self-service platform</span>
 </footer>
 {{template "countdownjs"}}
+<script src="/static/dashboard.js"></script>
 </body>
 </html>
 
 {{define "slotcard"}}
-<section class="card status-{{.Overall}}">
+<section class="card status-{{.Overall}}" data-slot="{{.Name}}">
   <div class="card-head">
-    <h2>{{.Name}}</h2>
+    <h2><button type="button" class="slot-open" title="Show {{.Name}} details">{{.Name}}</button></h2>
     <span class="badge {{.Overall}}">{{.Overall}}</span>
   </div>
 
@@ -208,5 +220,20 @@
     {{range .Domains}}<a class="domain" href="https://{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}
   </div>
   {{end}}
+
+  <template>
+    {{if .Booking}}
+    <dl class="slot-facts">
+      <dt>Booked from</dt><dd>{{fmtTime .Booking.Start}}</dd>
+      <dt>Until</dt><dd>{{fmtTime .Booking.End}}</dd>
+      <dt>Purpose</dt><dd>{{if .Booking.Purpose}}{{.Booking.Purpose}}{{else}}&mdash;{{end}}</dd>
+    </dl>
+    {{end}}
+    <nav class="slot-actions">
+      <a class="domain" href="/deploy">Deploy</a>
+      <a class="domain" href="/deployments?slot={{.Name}}">Deployment history</a>
+      <a class="domain" href="/bookings">Bookings</a>
+    </nav>
+  </template>
 </section>
 {{end}}

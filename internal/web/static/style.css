@@ -343,3 +343,37 @@ table.audit.au-table tr.au-day th { padding-top: 16px; color: var(--text); font-
 .au-raw summary { cursor: pointer; }
 .au-line .btn, .au-bar .btn, .au-pager .btn { width: auto; margin: 0; }
 .au-bar .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* clickable slot cards: only transform and shadow animate, so hovering never
+   re-lays out the page */
+.card[data-slot] { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+@media (hover: hover) {
+  .card[data-slot]:hover { transform: translateY(-4px); box-shadow: 0 10px 24px rgba(0,0,0,.45); border-top-color: #3a4152; border-right-color: #3a4152; border-bottom-color: #3a4152; }
+  .card[data-slot]:hover .slot-open { color: #8ab4ff; }
+}
+.card[data-slot]:focus-within { border-top-color: #3a4152; border-right-color: #3a4152; border-bottom-color: #3a4152; }
+.slot-open { all: unset; cursor: pointer; }
+.slot-open:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+
+/* slot detail dialog */
+.slot-dialog { width: min(640px, calc(100vw - 24px)); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); overscroll-behavior: contain; }
+.slot-dialog::backdrop { background: rgba(0,0,0,.6); }
+.slot-dialog[open] { animation: slot-in .16s ease-out; }
+@keyframes slot-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.slot-dialog-box { padding: 18px 20px; }
+.slot-dialog .card-head { justify-content: flex-start; gap: 10px; }
+.slot-dialog .card-head h2 { font-size: 18px; }
+.slot-close { margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.slot-close:hover { color: var(--text); }
+.slot-dialog summary { pointer-events: none; }
+.slot-dialog .agent-commit { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.slot-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0 0; font-size: 13px; }
+.slot-facts dt { color: var(--muted); }
+.slot-facts dd { margin: 0; overflow-wrap: anywhere; }
+.slot-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+body:has(.slot-dialog[open]) { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .card[data-slot] { transition: none; }
+  .card[data-slot]:hover { transform: none; }
+  .slot-dialog[open] { animation: none; }
+}
